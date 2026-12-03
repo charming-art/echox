@@ -203,3 +203,5 @@ function set(dom, a, b) {
 export const reactive = () => new Reactive();
 
 export const html = new Proxy((ns) => new Proxy(create, handler(ns)), handler());
+
+export {HTML, SVG, attr} from "./template/index.js";
