@@ -14,7 +14,7 @@
   "unpkg": "dist/echox.umd.min.js",
   "repository": {
     "type": "git",
-    "url": "https://github.com/blinkblinkhq/echox.git"
+    "url": "https://github.com/charming-art/echox.git"
   },
   "files": [
     "dist",
