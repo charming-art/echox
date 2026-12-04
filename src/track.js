@@ -18,12 +18,19 @@ let updates = null; // States changed since the last flush, or null when none ar
 export function track(effect) {
   // Drop the previous dependencies, or an effect would keep re-running for a state that
   // a conditional branch no longer reads.
-  if (effect._states) for (const state of effect._states) state.deps.delete(effect);
+  const states = effect._states;
+  if (states) for (const state of states) state.deps.delete(effect);
 
   const previous = active;
   const current = (active = {getters: new Set(), setters: new Set()});
   try {
     effect();
+  } catch (error) {
+    // Put the previous dependencies back. They were dropped above and the throw skips the
+    // re-registration below, so a binding that threw once would be left out of every
+    // later update: reported once, then silently never run again.
+    if (states) for (const state of states) state.deps.add(effect);
+    throw error;
   } finally {
     active = previous;
   }

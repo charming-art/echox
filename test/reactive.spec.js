@@ -454,6 +454,29 @@ describe("effect lifetime", () => {
     error.mockRestore();
   });
 
+  // The dependencies are dropped before an effect runs and re-registered after, so a
+  // throw used to leave the binding out of every later update: reported once, then gone.
+  test("should keep a binding that threw once, and update it next time.", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const d = reactive().state("n", 0).scope();
+    const node = html`<i
+      >${() => {
+        if (d.n === 1) throw new Error("echox test: boom");
+        return d.n;
+      }}</i
+    >`;
+
+    d.n = 1;
+    await sleep(0);
+    expect(error).toHaveBeenCalled();
+
+    d.n = 2;
+    await sleep(0);
+    expect(node.textContent).toBe("2");
+
+    error.mockRestore();
+  });
+
   test("should not make state an effect's dependency by reading it in a cleanup.", async () => {
     const effect = vi.fn();
     const d = reactive()

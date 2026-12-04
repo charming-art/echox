@@ -59,12 +59,17 @@ export function set(node, key, value) {
 
   const setter = setterOf(node, name);
   if (isUnset(value)) {
-    // Remove the attribute, then clear the property if that is not where the value lived:
+    // Removing the attribute is what unsets one. It is not always enough, though:
     // textContent has no attribute at all, and a checked input keeps its state once the
-    // attribute goes, since the attribute reflects the default rather than the current
-    // value. Assigning unconditionally instead would write the word "null" into id.
+    // attribute goes, because the attribute reflects the default rather than the current
+    // value. So clear the property afterwards if it still holds something — but only a
+    // string or a boolean. A number reads its default once the attribute is gone (tabIndex
+    // becomes -1), and assigning to it would write a value straight back as tabindex="0".
     node.removeAttribute(name);
-    if (setter && node[name]) node[name] = typeof node[name] === "boolean" ? false : "";
+    if (!setter) return;
+    const current = node[name];
+    if (typeof current === "boolean") node[name] = false;
+    else if (typeof current === "string" && current !== "") node[name] = "";
   } else if (setter) {
     setter.call(node, value);
   } else {

@@ -158,6 +158,18 @@ describe("unset values", () => {
     expect(node.outerHTML).toBe("<div></div>");
   });
 
+  // Clearing the property after removing the attribute used to write a value back: ""
+  // coerces to 0 for a numeric property, so unsetting it created tabindex="0".
+  test("set(node, key, null) should not write a number back into a reflected property.", () => {
+    const node = html`<div ${{tabIndex: 3}} />`;
+    set(node, "tabIndex", null);
+    expect(node.outerHTML).toBe("<div></div>");
+
+    const untouched = html`<div />`;
+    set(untouched, "tabIndex", undefined);
+    expect(untouched.outerHTML).toBe("<div></div>");
+  });
+
   test("set(node, style, undefined) should remove a style property.", () => {
     const node = html`<div ${{style_color: "red"}} />`;
     set(node, "style_color", undefined);
