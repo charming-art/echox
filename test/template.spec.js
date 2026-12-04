@@ -352,6 +352,122 @@ describe("template parsing", () => {
     expect(() => html`<title>a</title class=${"x"}>`).toThrow(/closing tag/);
   });
 
+  // The dialect was fixed per tag function, so HTML's rules were applied inside an <svg>,
+  // where the parser is in foreign content: a <title /> there trapped the scanner in raw
+  // text and every interpolation after it was reported as being inside a <title>.
+  test("should read an <svg> subtree of an HTML template by SVG rules.", () => {
+    const node = html`<div>
+      <svg><title /></svg><span>${"hi"}</span>
+    </div>`;
+    expect(node.querySelector("span").textContent).toBe("hi");
+    // <title> and <textarea> are ordinary elements in foreign content, so a marker in one
+    // is a child like any other.
+    expect(
+      html`<div>
+        <svg><title>${"t"}</title></svg>
+      </div>`.querySelector("title").textContent,
+    ).toBe("t");
+    // <script> and <style> are raw text in both dialects.
+    expect(
+      () =>
+        html`<div>
+          <svg>
+            <style>
+              ${"x"}
+            </style>
+          </svg>
+        </div>`,
+    ).toThrow(/inside <style>/);
+    expect(
+      () =>
+        html`<div>
+          <svg>
+            <script>
+              ${"x"};
+            </script>
+          </svg>
+        </div>`,
+    ).toThrow(/inside <script>/);
+  });
+
+  test("should return to HTML rules where foreign content ends.", () => {
+    // After the subtree closes, however it closed: in HTML the parser honours the slash on
+    // <svg> itself, since the element is foreign content.
+    expect(
+      () =>
+        html`<div>
+          <svg><circle /></svg><textarea>${"x"}</textarea>
+        </div>`,
+    ).toThrow(/inside <textarea>/);
+    expect(() => html`<div><svg /><textarea>${"x"}</textarea></div>`).toThrow(/inside <textarea>/);
+    // And inside an integration point, whose children the parser parses as HTML again.
+    expect(
+      () =>
+        html`<div>
+          <svg>
+            <foreignObject><textarea>${"x"}</textarea></foreignObject>
+          </svg>
+        </div>`,
+    ).toThrow(/inside <textarea>/);
+    // Even when an <svg> of its own opened and closed in between.
+    expect(
+      () =>
+        html`<svg>
+          <foreignObject
+            ><svg><circle /></svg><textarea>${"x"}</textarea></foreignObject
+          >
+        </svg>`,
+    ).toThrow(/inside <textarea>/);
+    // A child marker is still a child marker there.
+    expect(svg`<foreignObject><div>${"x"}</div></foreignObject>`.querySelector("div").textContent).toBe("x");
+  });
+
+  // SVG's integration points and MathML's were one set, and either was honoured in either
+  // namespace: <mi> inside an <svg> switched to HTML rules, so the slash on a <title />
+  // there stopped being honoured and the raw text it opened swallowed the rest.
+  test("should honour each namespace's own integration points.", () => {
+    // <mi> is an integration point in MathML and an unknown element in SVG; <title> is one
+    // in SVG and an unknown element in MathML. In neither case is <textarea> raw text.
+    expect(
+      html`<svg>
+        <mi><textarea>${"x"}</textarea></mi>
+      </svg>`.querySelector("textarea").textContent,
+    ).toBe("x");
+    expect(html`<math><title><textarea>${"x"}</textarea></title></math>`.querySelector("textarea").textContent).toBe(
+      "x",
+    );
+    // Where it is an integration point, HTML's raw text applies again.
+    expect(
+      () =>
+        html`<math
+          ><mtext><textarea>${"x"}</textarea></mtext></math
+        >`,
+    ).toThrow(/inside <textarea>/);
+    expect(
+      () =>
+        html`<math
+          ><annotation-xml><textarea>${"x"}</textarea></annotation-xml></math
+        >`,
+    ).toThrow(/inside <textarea>/);
+    expect(
+      () =>
+        html`<div>
+          <math><mi>a</mi></math
+          ><textarea>${"x"}</textarea>
+        </div>`,
+    ).toThrow(/inside <textarea>/);
+  });
+
+  test("should honour a self-closing tag inside an unknown foreign element.", () => {
+    const nodes = html`<svg>
+        <mi><title /></mi>
+        <circle ${{r: 5}} /></svg
+      ><span>${"x"}</span>`;
+    const [subtree, span] = [...nodes.childNodes].filter((n) => n.nodeType === 1);
+    expect(subtree.querySelector("circle").getAttribute("r")).toBe("5");
+    expect(span.textContent).toBe("x");
+  });
+
   // The close was found by name alone, so </stylex> ended raw text that the parser keeps
   // open, and a marker after it reached the DOM as its own source text.
   test("should not let a near-miss end tag close raw text.", () => {

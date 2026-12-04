@@ -27,6 +27,20 @@ const HTML = {rawText: new Set(["script", "style", "textarea", "title"]), selfCl
 // other, not raw text.
 export const SVG = {rawText: new Set(["script", "style"]), selfClosing: true};
 
+// Elements whose subtree is foreign content, wherever they appear: an <svg> in an HTML
+// template is read by SVG's rules, not HTML's, or <svg><title/></svg> trapped the scanner
+// in raw text and every interpolation after it was reported as being inside a <title>.
+const FOREIGN = new Set(["svg", "math"]);
+
+// Inside foreign content these are HTML integration points: their children are parsed as
+// HTML again, so <foreignObject><textarea> is raw text while <svg><textarea> is not. Which
+// names count depends on the namespace — <mi> is one in MathML and an unknown element in
+// SVG — and merging the two made the scanner stricter than the parser it models.
+const INTEGRATION = {
+  svg: new Set(["foreignobject", "desc", "title"]),
+  math: new Set(["mi", "mo", "mn", "ms", "mtext", "annotation-xml"]),
+};
+
 const SPACE = /\s/;
 
 // What may follow a tag's name: whitespace, a slash, ">", or the end of this string.
@@ -74,6 +88,8 @@ function markup(strings, dialect) {
     tag: "",
     equals: false,
     value: false,
+    // The foreign-content boundaries currently open, innermost last.
+    context: [],
   };
   let markup = "";
   for (let i = 0; i < strings.length; i++) {
@@ -97,6 +113,25 @@ function markup(strings, dialect) {
     else markup += ` ::${i + 1}:: `;
   }
   return markup;
+}
+
+// The rules in force where the scanner stands: the dialect of the tag function, unless an
+// <svg> or <math> is open, and then SVG's — or HTML's again inside an integration point.
+// Foreign content is foreign content either way: MathML has no raw text of its own and
+// honours a self-closing tag just as SVG does.
+function rulesOf(state, dialect) {
+  const open = state.context[state.context.length - 1];
+  if (open === undefined) return dialect;
+  return open.html ? HTML : SVG;
+}
+
+// The namespace whose integration points apply where the scanner stands, or null in HTML.
+function namespaceOf(state, dialect) {
+  const open = state.context[state.context.length - 1];
+  if (open !== undefined) return open.html ? null : open.tag;
+  // An svg template is foreign content from its first tag, with no <svg> of its own to
+  // open it: the wrapper the parser needs is added after the markup is scanned.
+  return dialect === SVG ? "svg" : null;
 }
 
 // Tracks tag, quote and raw-text state so a ">" inside an attribute value does not read
@@ -146,13 +181,33 @@ function scan(string, state, dialect) {
         // template, swallowing every marker after it. Only where the parser honours the
         // slash, though — read as closed in HTML, a <textarea /> swallowed the rest of the
         // markup into its value instead, which is worse than the error it replaced.
+        // The rules for the content this tag sits in, which inside an <svg> or a <math>
+        // are SVG's whatever tag function is being used.
+        const outer = rulesOf(state, dialect);
         let closed = state.closing;
-        if (!closed && dialect.selfClosing) {
+        // A <svg/> closes itself even in an HTML template: the element is foreign content
+        // itself, so the parser honours the slash on it.
+        if (!closed && (outer.selfClosing || FOREIGN.has(state.tag))) {
           let j = i - 1;
           while (j >= 0 && SPACE.test(string[j])) j--;
           closed = string[j] === "/";
         }
-        if (!closed && dialect.rawText.has(state.tag)) state.raw = state.tag;
+        if (!closed && outer.rawText.has(state.tag)) state.raw = state.tag;
+        if (state.closing) {
+          // Popped by name, not blindly: an unclosed boundary inside this one would
+          // otherwise leave the wrong rules in force for the rest of the template.
+          for (let k = state.context.length - 1; k >= 0; k--) {
+            if (state.context[k].tag !== state.tag) continue;
+            state.context.length = k;
+            break;
+          }
+        } else if (!closed) {
+          const namespace = namespaceOf(state, dialect);
+          if (FOREIGN.has(state.tag)) state.context.push({tag: state.tag, html: false});
+          else if (namespace !== null && INTEGRATION[namespace].has(state.tag)) {
+            state.context.push({tag: state.tag, html: true});
+          }
+        }
       } else if (SPACE.test(character)) {
         // Whitespace is allowed between "=" and the value, so it ends a value only once
         // one has started; otherwise class= ${x} read as a bare attribute name and the

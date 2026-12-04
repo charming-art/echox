@@ -46,6 +46,113 @@ describe("reactive", () => {
     expect(d.double).toBe(2);
   });
 
+  test("reactive().effect(fn) should not care about definition order.", async () => {
+    const seen = [];
+    const d = reactive()
+      .effect((d) => seen.push([d.count, d.double]))
+      .computed("double", (d) => d.count * 2)
+      .state("count", 1)
+      .scope();
+
+    // Every declaration is registered before any effect runs, so an effect may read state
+    // and computed state declared after it.
+    expect(seen).toEqual([[1, 2]]);
+    d.count = 3;
+    await sleep(0);
+    expect(seen.at(-1)).toEqual([3, 6]);
+  });
+
+  test("reactive() should compose concerns that declare state, computed and effects.", async () => {
+    // Documented in the README: a concern is a function taking the builder, so a feature's
+    // state, computed values and effects group together instead of by kind.
+    const pages = [];
+    const pagination = (r, {size}) =>
+      r
+        .state("page", 0)
+        .state("size", size)
+        .computed("offset", (d) => d.page * d.size)
+        .effect((d) => pages.push(d.page));
+    const selection = (r) => r.state("selected", null).computed("hasSelection", (d) => d.selected !== null);
+
+    const d = selection(pagination(reactive(), {size: 10}))
+      .state("rows", ["a"])
+      .scope();
+
+    expect(d.offset).toBe(0);
+    expect(d.hasSelection).toBe(false);
+    d.page = 2;
+    await sleep(0);
+    expect(d.offset).toBe(20);
+    expect(pages).toEqual([0, 2]);
+  });
+
+  test("reactive() should accept declarations added in a loop or conditionally.", () => {
+    const build = (debug) => {
+      const r = reactive();
+      for (const [key, value] of Object.entries({a: 1, b: 2})) r.state(key, value);
+      if (debug) r.computed("label", (d) => `${d.a}${d.b}`);
+      return r.scope();
+    };
+
+    expect(build(true).label).toBe("12");
+    expect(build(false).label).toBeUndefined();
+  });
+
+  test("reactive().computed(key, fn) should be current before an effect that reads it runs.", async () => {
+    // An effect reading both a state and a computed of that state is queued by the write
+    // itself, so it shared a pass with the computed and ran in whichever order the pending
+    // set happened to yield: half the time it saw [3, 2], a derived value one write behind.
+    const seen = [];
+    const d = reactive()
+      .state("count", 1)
+      .computed("double", (d) => d.count * 2)
+      .effect((d) => seen.push([d.count, d.double]))
+      .scope();
+
+    expect(seen).toEqual([[1, 2]]);
+    d.count = 3;
+    await sleep(0);
+    expect(seen).toEqual([
+      [1, 2],
+      [3, 6],
+    ]);
+  });
+
+  test("reactive().computed(key, fn) should be current through a chain of computeds.", async () => {
+    // Every computed in the chain settles before the effect runs, not just the first.
+    const seen = [];
+    const d = reactive()
+      .state("count", 1)
+      .computed("double", (d) => d.count * 2)
+      .computed("triple", (d) => d.double * 3)
+      .effect((d) => seen.push([d.count, d.triple]))
+      .scope();
+
+    expect(seen).toEqual([[1, 6]]);
+    d.count = 3;
+    await sleep(0);
+    expect(seen).toEqual([
+      [1, 6],
+      [3, 18],
+    ]);
+  });
+
+  test("reactive().computed(key, fn) should be current whatever the declaration order.", async () => {
+    const seen = [];
+    const d = reactive()
+      .effect((d) => seen.push([d.count, d.double]))
+      .computed("double", (d) => d.count * 2)
+      .state("count", 1)
+      .scope();
+
+    d.count = 3;
+    await sleep(0);
+    expect(seen).toEqual([
+      [1, 2],
+      [3, 6],
+    ]);
+  });
+
   test("reactive().computed(key, fn) should chain and batch to one update.", async () => {
     const triple = vi.fn((d) => d.double * 3);
     const d = reactive()
@@ -192,6 +299,108 @@ describe("reactive", () => {
     await sleep(0);
     expect(error).toHaveBeenCalledWith(expect.stringContaining("circular dependency"));
     error.mockRestore();
+  });
+
+  // Computed state runs ahead of the effects that read it, so a computed that never
+  // settles holds them back. The cap catches it, and the effects it held back run once on
+  // whatever it left behind rather than never.
+  test("reactive() should report a computed whose value never settles.", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const effect = vi.fn();
+    const unrelated = vi.fn();
+    const d = reactive()
+      .state("count", 0)
+      .state("other", 0)
+      .computed("spin", (d) => (d.spin ?? d.count) + 1)
+      .effect((d) => effect(d.spin))
+      // Reads nothing the runaway touches, so its own update has to arrive regardless.
+      // Held back for a computed that never settled, it was dropped with the queue: the
+      // write to other never reached it at all.
+      .effect((d) => unrelated(d.other))
+      .scope();
+
+    d.count = 1;
+    d.other = 7;
+    await sleep(0);
+    expect(error).toHaveBeenCalledWith(expect.stringContaining("circular dependency"));
+    expect(unrelated).toHaveBeenLastCalledWith(7);
+    expect(effect).toHaveBeenCalledTimes(2);
+    error.mockRestore();
+  });
+
+  test("reactive().computed(key, fn) should resolve on a later read after a define throws.", () => {
+    // The sentinel that marks the key unresolved used to be cleared before the define ran
+    // and never put back, so a define that threw left the key undefined for every later
+    // read — long after whatever it tripped over was gone.
+    let boom = true;
+    const d = reactive()
+      .state("a", 1)
+      .computed("b", (d) => {
+        if (boom) throw new Error("boom");
+        return d.a * 2;
+      })
+      .scope();
+
+    expect(() => d.b).toThrow(/boom/);
+    boom = false;
+    expect(d.b).toBe(2);
+  });
+
+  test("reactive().computed(key, fn) should keep deriving after a define throws once.", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const seen = [];
+    const d = reactive()
+      .state("a", null)
+      .computed("length", (d) => d.a.length)
+      .effect((d) => seen.push([d.a?.length, d.length]))
+      .scope();
+
+    // The effect threw on the first pass, reading a computed whose define threw too.
+    expect(seen).toEqual([]);
+    d.a = "abc";
+    await sleep(0);
+    // One consistent pair: a computed that threw is still scheduled ahead of its readers.
+    expect(seen).toEqual([[3, 3]]);
+    error.mockRestore();
+  });
+
+  test("reactive().computed(key, fn) should leave nothing behind when a define throws.", () => {
+    // The half-made effect was untracked but left on the owner, and since the key is put
+    // back to unresolved, every later failed read added another dead closure to it.
+    const r = reactive()
+      .state("a", 1)
+      .computed("b", (d) => {
+        if (d.a) throw new Error("boom");
+        return 0;
+      });
+    const d = r.scope();
+
+    for (let i = 0; i < 5; i++) expect(() => d.b).toThrow(/boom/);
+    expect(r._owner.effects).toHaveLength(0);
+  });
+
+  test("reactive() should reject a write to a computed key.", () => {
+    const d = reactive()
+      .state("a", 1)
+      .computed("b", (d) => d.a * 2)
+      .scope();
+
+    expect(() => (d.b = 99)).toThrow(/"b" is computed/);
+    expect(d.b).toBe(2);
+  });
+
+  test("reactive() should reject a write to a computed key before its first read.", async () => {
+    const d = reactive()
+      .state("a", 1)
+      .computed("b", (d) => d.a * 2)
+      .scope();
+
+    // Allowed through, this write cleared the sentinel, so the define never ran: the key
+    // answered 99 for good and stopped deriving, with no error.
+    expect(() => (d.b = 99)).toThrow(/"b" is computed/);
+    d.a = 10;
+    await sleep(0);
+    expect(d.b).toBe(20);
   });
 
   test("reactive() should allow method names as state names.", () => {

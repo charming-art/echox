@@ -16,6 +16,18 @@ let updates = null; // States changed since the last flush, or null when none ar
 // Runs effect, recording the state it reads. Returns whether it ended up with any
 // dependencies, which tells a caller whether this binding can ever re-run.
 export function track(effect) {
+  return claim(effect, false);
+}
+
+// Tracks an effect that writes state other effects read — a computed. The scheduler runs
+// these before plain effects in the same flush, so nothing observes a derived value that
+// is one write behind the state it derives from.
+export function derive(effect) {
+  return claim(effect, true);
+}
+
+// Claims a function as an effect and runs it for the first time.
+function claim(effect, derived) {
   // An effect's dependencies and owner are kept on the function itself, so tracking one
   // function twice collapses the two into a single effect, owned by whichever tracked it
   // first: the other owner can never dispose it. Each call needs a function of its own.
@@ -28,6 +40,11 @@ export function track(effect) {
   } else if (effect._states?.size || effect._owner !== undefined) {
     throw new Error("echox: this effect is already tracked; track a function of its own");
   }
+  // Marked past the guard but before the first run, so a computed whose define throws is
+  // still scheduled as a computed. Marking it after the run left one that threw on its
+  // first pass scheduled as a plain effect for good, and the readers it shares a pass with
+  // went back to seeing it one write behind.
+  effect._derived = derived;
   return retrack(effect);
 }
 
@@ -93,6 +110,17 @@ export function untrack(effect) {
   effect._states = null;
 }
 
+// Untracks an effect and takes it off its owner, for one the engine is throwing away
+// rather than disposing with its region: left on the owner, a half-made effect the next
+// attempt replaces would sit there dead until the whole owner is cleared.
+export function discard(effect) {
+  untrack(effect);
+  const effects = effect._owner?.effects;
+  const index = effects === undefined ? -1 : effects.indexOf(effect);
+  if (index >= 0) effects.splice(index, 1);
+  effect._owner = undefined;
+}
+
 // Runs callback without recording what it reads, for work that must happen during an
 // effect without becoming one of its dependencies.
 export function untracked(callback) {
@@ -107,36 +135,59 @@ export function untracked(callback) {
 
 function flush() {
   let n = 0;
-  // Always clear the pending set, even if an effect throws. Leaving it set would stop
-  // update from ever queueing another microtask, silently freezing every later change.
+  // Effects waiting to run, kept across passes rather than recollected each time: a plain
+  // effect held back while a computed catches up has to still be here when it does.
+  const waiting = new Set();
+  // Always clear the changed states, even if an effect throws. Left non-null, update would
+  // never queue another microtask again, silently freezing every later change.
   try {
-    while (updates.size) {
+    while (updates.size || waiting.size) {
       // Effects writing each other's state, or one writing what it reads without
       // settling, would never finish. Report and stop, rather than throwing from a
       // microtask where nothing can catch it.
       if (++n > MAX_FLUSH) {
         console.error("echox: circular dependency, updates did not settle");
+        // The effects held back for a computed that never settles still have an update of
+        // their own to make, and it is the only one they will get: dropped with the queue,
+        // a write to state that runaway never touches was lost with it.
+        for (const effect of waiting) if (!effect._derived) invoke(effect);
         return;
       }
-      const effects = new Set();
-      for (const state of updates) for (const effect of state.deps) effects.add(effect);
+      for (const state of updates) for (const effect of state.deps) waiting.add(effect);
       updates = new Set();
-      for (const effect of effects) {
-        // An effect disposed earlier in this same pass — by a join clearing the clones it
-        // replaced — must stay disposed, not be re-run and re-registered.
-        if (effect._states === null) continue;
-        try {
-          // Re-run under the owner it was born with, so what it creates is owned too.
-          run(effect._owner, () => retrack(effect));
-        } catch (error) {
-          // Report and carry on. One broken binding must not abandon the others pending
-          // in this batch, and throwing from a microtask is uncatchable anyway.
-          console.error(error);
-        }
-      }
+
+      // Computed state is brought up to date first, and plain effects wait for the last of
+      // it. An effect reading both a state and a computed of that state is queued by the
+      // write itself, so it shared a pass with the computed and ran in whichever order the
+      // set happened to yield — seeing, half the time, a derived value one write behind.
+      // Waiting also means it runs once per write instead of once per ordering.
+      const derived = [];
+      for (const effect of waiting) if (effect._derived) derived.push(effect);
+      const batch = derived.length > 0 ? derived : [...waiting];
+
+      // Taken out before any of them runs, so one that queues itself again waits for the
+      // next pass rather than being dropped from this one.
+      for (const effect of batch) waiting.delete(effect);
+
+      for (const effect of batch) invoke(effect);
     }
   } finally {
     updates = null;
+  }
+}
+
+// Re-runs one effect of a batch.
+function invoke(effect) {
+  // An effect disposed earlier in this same pass — by a join clearing the clones it
+  // replaced — must stay disposed, not be re-run and re-registered.
+  if (effect._states === null) return;
+  try {
+    // Re-run under the owner it was born with, so what it creates is owned too.
+    run(effect._owner, () => retrack(effect));
+  } catch (error) {
+    // Report and carry on. One broken binding must not abandon the others pending in this
+    // batch, and throwing from a microtask is uncatchable anyway.
+    console.error(error);
   }
 }
 
