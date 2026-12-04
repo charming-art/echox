@@ -11,8 +11,13 @@ const TYPE_FRAGMENT = 11;
 // another marker cannot merge with it.
 const MARKER = /^::(\d+)::$/;
 
+// A marker whose terminator went missing, as against text that merely starts with "::".
+const MALFORMED = /^::\d/;
+
 // Elements whose content the parser treats as raw text, where a marker cannot be placed.
 const RAW_TEXT = new Set(["script", "style", "textarea", "title"]);
+
+const SPACE = /\s/;
 
 const ATTRIBUTE_VALUE = "echox: cannot interpolate an attribute value; interpolate the whole attribute object";
 
@@ -46,16 +51,18 @@ export default function template(parse) {
 // inside a tag and as a comment node otherwise. Comments let the parser split surrounding
 // text, so markers mixed into text — and several in one text node — both work.
 function markup(strings) {
-  const state = {inTag: false, closing: false, quote: null, raw: null, tag: ""};
+  const state = {inTag: false, closing: false, quote: null, raw: null, tag: "", value: false};
   let markup = "";
   for (let i = 0; i < strings.length; i++) {
     scan(strings[i], state);
     markup += strings[i];
     if (i === strings.length - 1) break;
     if (state.raw) throw new Error(`echox: cannot interpolate inside <${state.raw}>`);
-    if (state.quote) throw new Error(ATTRIBUTE_VALUE);
+    // Quoted or not, an interpolation standing in for part of an attribute's value is the
+    // same mistake and gets the same message. Reading it off the scanner catches
+    // class=a${x}, which a test for a trailing "=" missed.
+    if (state.quote || state.value) throw new Error(ATTRIBUTE_VALUE);
     if (!state.inTag) markup += `<!--::${i + 1}::-->`;
-    else if (/=\s*$/.test(markup)) throw new Error(ATTRIBUTE_VALUE);
     else markup += ` ::${i + 1}:: `;
   }
   return markup;
@@ -77,17 +84,31 @@ function scan(string, state) {
     if (state.quote) {
       if (character === state.quote) state.quote = null;
     } else if (state.inTag) {
-      if (character === '"' || character === "'") state.quote = character;
-      else if (character === ">") {
+      if (character === '"' || character === "'") {
+        state.quote = character;
+        state.value = false;
+      } else if (character === "=") {
+        state.value = true;
+      } else if (character === ">") {
         state.inTag = false;
+        state.value = false;
         if (!state.closing && RAW_TEXT.has(state.tag)) state.raw = state.tag;
+      } else if (SPACE.test(character)) {
+        state.value = false;
       }
     } else if (character === "<") {
-      const open = /^<(\/?)([a-zA-Z][^\s/>]*)?/.exec(string.slice(i));
+      // A "<" opens a tag only when a name follows it. Anything else is text, the way the
+      // HTML parser reads it, and must not leave the scanner thinking it is in a tag —
+      // which turned a later interpolation into an attribute marker in the middle of text.
+      const open = /^<\/?[a-zA-Z][^\s/>]*/.exec(string.slice(i));
+      if (open === null) {
+        i++;
+        continue;
+      }
       state.inTag = true;
-      state.closing = open?.[1] === "/";
-      state.tag = (open?.[2] ?? "").toLowerCase();
-      i += open === null ? 1 : open[0].length;
+      state.closing = open[0][1] === "/";
+      state.tag = open[0].replace(/^<\/?/, "").toLowerCase();
+      i += open[0].length;
       continue;
     }
     i++;
@@ -143,9 +164,12 @@ function siteOf(node, values) {
 }
 
 function indexOf(string) {
-  const marker = MARKER.exec(string.trim());
+  const trimmed = string.trim();
+  const marker = MARKER.exec(trimmed);
   if (marker !== null) return +marker[1] - 1;
-  if (string.trim().startsWith("::")) throw new Error(`echox: malformed interpolation "${string.trim()}"`);
+  // Only something shaped like a marker with a bad index is a mistake worth reporting. A
+  // comment of your own that happens to open with "::" is just a comment.
+  if (MALFORMED.test(trimmed)) throw new Error(`echox: malformed interpolation "${trimmed}"`);
   return null;
 }
 
@@ -261,7 +285,8 @@ function applyJoin(site, values, context) {
 
 function dataOf(site, context, node) {
   const data = isFunction(site.data) ? call(site.data, context, node) : site.data;
-  if (data === null || data === undefined || typeof data.length !== "number") {
+  // A string has a numeric length too, and used to render one clone per character.
+  if (typeof data !== "object" || data === null || typeof data.length !== "number") {
     throw new Error("echox: data must be an array");
   }
   return data;

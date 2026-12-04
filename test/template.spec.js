@@ -215,6 +215,14 @@ describe("template parsing", () => {
   test("should reject interpolating an attribute value.", () => {
     expect(() => html`<p class="${"x"}">hi</p>`).toThrow(/attribute value/);
     expect(() => html`<p class=${"x"}>hi</p>`).toThrow(/attribute value/);
+    // Appended to an unquoted value, which reported the wrong mistake.
+    expect(() => html`<p class="a${"x"}">hi</p>`).toThrow(/attribute value/);
+  });
+
+  test("should accept an attribute object straight after a quoted value.", () => {
+    const node = html`<p id="a" ${{class: "b"}}>hi</p>`;
+    expect(node.id).toBe("a");
+    expect(node.className).toBe("b");
   });
 
   // A non-object in a tag used to be dropped without a word, unlike every other misuse.
@@ -239,6 +247,24 @@ describe("template parsing", () => {
         </style>`,
     ).toThrow(/<style>/);
     expect(() => html`<textarea>${"x"}</textarea>`).toThrow(/<textarea>/);
+  });
+
+  // A "<" with no name after it is text, but it used to leave the scanner inside a tag,
+  // so a later interpolation was emitted as an attribute marker and rendered as "::1::".
+  test("should treat a bare < in text as text.", () => {
+    expect(html`<p>a < b ${"x"}</p>`.textContent).toBe("a < b x");
+    expect(html`<p>${"x"} and 5 < 10</p>`.textContent).toBe("x and 5 < 10");
+  });
+
+  // Our own markers are always terminated, so only something shaped like one with a bad
+  // index is a mistake. A comment that merely opens with "::" is just a comment.
+  test("should leave a static comment that starts with :: alone.", () => {
+    const node = html`<div><!-- ::todo --><b>x</b></div>`;
+    expect(node.querySelector("b").textContent).toBe("x");
+  });
+
+  test("should still reject a marker whose terminator is missing.", () => {
+    expect(() => html`<div><!--::1--></div>`).toThrow(/malformed interpolation/);
   });
 
   test("should not treat a > inside an attribute value as the end of a tag.", () => {
@@ -358,6 +384,8 @@ describe("template data joins", () => {
 
   test("should reject data that is not array-like.", () => {
     expect(() => html`<div ${{data: 5}} />`).toThrow(/must be an array/);
+    // A string has a numeric length, and rendered one clone per character.
+    expect(() => html`<div ${{data: "abc"}} />`).toThrow(/must be an array/);
   });
 
   // Previously an empty join on a last child left the walker inside the blueprint,
