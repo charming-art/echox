@@ -1,0 +1,126 @@
+import {describe, expect, test, vi} from "vitest";
+import {attr, html, svg} from "../src/index.js";
+
+describe("attr", () => {
+  test("attr(node, key, value) should set an attribute.", () => {
+    const div = document.createElement("div");
+    attr(div, "class", "hello");
+    attr(div, "style-color", "red");
+    attr(div, "textContent", "hello");
+    expect(div.getAttribute("class")).toBe("hello");
+    expect(div.style.color).toBe("red");
+    expect(div.textContent).toBe("hello");
+  });
+
+  test("attr(node, key, value) should set a property.", () => {
+    const input = document.createElement("input");
+    attr(input, "checked", true);
+    expect(input.checked).toBe(true);
+  });
+
+  test("attr(node, key, value) should set innerHTML.", () => {
+    const div = document.createElement("div");
+    attr(div, "innerHTML", "<span>hello</span>");
+    expect(div.innerHTML).toBe("<span>hello</span>");
+  });
+
+  test("attr(node, event, value) should add a listener.", () => {
+    const div = document.createElement("div");
+    const click = vi.fn();
+    attr(div, "onclick", click);
+    div.dispatchEvent(new Event("click"));
+    expect(click).toHaveBeenCalledWith(expect.any(Event), div, undefined, undefined, undefined);
+  });
+
+  test("attr(node, key, null) should remove an attribute.", () => {
+    const input = document.createElement("input");
+    attr(input, "checked", true);
+    attr(input, "class", "hello");
+    attr(input, "style-color", "red");
+    attr(input, "textContent", "hello");
+    attr(input, "checked", null);
+    attr(input, "class", null);
+    attr(input, "style-color", null);
+    attr(input, "textContent", null);
+    expect(input.checked).toBe(false);
+    expect(input.getAttribute("class")).toBe(null);
+    expect(input.style.color).toBe("");
+    expect(input.textContent).toBe("");
+  });
+
+  test("attr(node, event, value) should replace an existing listener.", () => {
+    const div = document.createElement("div");
+    const click = vi.fn();
+    const click2 = vi.fn();
+    attr(div, "onclick", click);
+    attr(div, "onclick", click2);
+    div.dispatchEvent(new Event("click"));
+    expect(click).not.toHaveBeenCalled();
+    expect(click2).toHaveBeenCalled();
+  });
+
+  test("attr(node, event, null) should remove a listener.", () => {
+    const div = document.createElement("div");
+    const click = vi.fn();
+    attr(div, "onclick", click);
+    attr(div, "onclick", null);
+    div.dispatchEvent(new Event("click"));
+    expect(click).not.toHaveBeenCalled();
+  });
+
+  test("attr(node, key) should get an attribute.", () => {
+    const div = document.createElement("div");
+    attr(div, "class", "hello");
+    attr(div, "style-color", "red");
+    attr(div, "textContent", "hello");
+    expect(attr(div, "class")).toBe("hello");
+    expect(attr(div, "style-color")).toBe("red");
+    expect(attr(div, "textContent")).toBe("hello");
+    expect(attr(div, "width")).toBe(null);
+  });
+
+  test("attr(node, event) should get a listener.", () => {
+    const div = document.createElement("div");
+    const click = vi.fn();
+    attr(div, "onclick", click);
+    expect(attr(div, "onclick")).toBe(click);
+  });
+
+  test("attr(node, key, value) should support snake_case event names.", () => {
+    const div = document.createElement("div");
+    const click = vi.fn();
+    attr(div, "on_click", click);
+    div.dispatchEvent(new Event("click"));
+    expect(click).toHaveBeenCalled();
+  });
+
+  test("attr(node, key, value) should lowercase camelCase event names.", () => {
+    const div = document.createElement("div");
+    const click = vi.fn();
+    attr(div, "onClick", click);
+    div.dispatchEvent(new Event("click"));
+    expect(click).toHaveBeenCalled();
+  });
+
+  test("attr(node, key, undefined) should remove a listener, like null.", () => {
+    const div = document.createElement("div");
+    attr(div, "onclick", undefined);
+    expect(() => div.dispatchEvent(new Event("click"))).not.toThrow();
+  });
+
+  test("attr(node, key) should prefer the live property over a stale attribute.", () => {
+    const input = html`<input value="init" />`;
+    expect(attr(input, "value")).toBe("init");
+    input.value = "typed";
+    expect(attr(input, "value")).toBe("typed");
+    expect(input.getAttribute("value")).toBe("init"); // The attribute is now stale.
+  });
+
+  test("attr(node, key) should not collide across HTML and SVG namespaces.", () => {
+    const a = document.createElement("a");
+    attr(a, "href", "https://example.com/");
+    const svgAnchor = svg`<a />`;
+    expect(() => attr(svgAnchor, "href", "#y")).not.toThrow();
+    expect(attr(svgAnchor, "href")).toBe("#y");
+  });
+});
