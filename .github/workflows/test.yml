@@ -13,7 +13,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "22"
       # Pinned to the major that wrote pnpm-lock.yaml. Unpinned, CI installs pnpm 10,
       # which fails --frozen-lockfile with ERR_PNPM_IGNORED_BUILDS over esbuild's build
       # script before any test runs.
