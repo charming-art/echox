@@ -535,6 +535,29 @@ describe("cleanup ownership", () => {
 
     if (mount) list.remove();
   });
+
+  // Called before the define, the previous cleanup was left in place when the define threw,
+  // so the next pass ran the same teardown a second time.
+  test("a cleanup should run once per run even when the effect throws.", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const cleanup = vi.fn();
+    const d = reactive()
+      .state("n", 0)
+      .effect((s) => {
+        if (s.n === 1) throw new Error("boom");
+        return cleanup;
+      })
+      .scope();
+
+    d.n = 1;
+    await sleep(0);
+    expect(cleanup).toHaveBeenCalledTimes(1);
+
+    d.n = 2;
+    await sleep(0);
+    expect(cleanup).toHaveBeenCalledTimes(1);
+    error.mockRestore();
+  });
 });
 
 describe("reactive().dispose()", () => {

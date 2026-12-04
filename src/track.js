@@ -127,7 +127,7 @@ function flush() {
 // Owners form a tree, so disposing a component also disposes the bindings created inside
 // it, including those a data join made for clones it has since replaced.
 export function nest() {
-  const node = {effects: [], cleanups: [], children: []};
+  const node = {effects: [], cleanups: [], children: [], parent: owner ?? null};
   owner?.children.push(node);
   return node;
 }
@@ -168,9 +168,12 @@ export function clear(node) {
   node.cleanups.length = 0;
 }
 
-// Runs callback under a fresh owner, returning a dispose for everything it created.
-export function own(callback) {
-  const node = nest();
-  run(node, callback);
-  return () => clear(node);
+// Disposes an owner and unlinks it from its parent, for a region that is rebuilt rather
+// than reused: left linked, every spent region would stay on the parent for its lifetime.
+export function detach(node) {
+  clear(node);
+  const siblings = node.parent?.children;
+  if (siblings === undefined) return;
+  const index = siblings.indexOf(node);
+  if (index >= 0) siblings.splice(index, 1);
 }

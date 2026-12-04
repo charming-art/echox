@@ -1,5 +1,5 @@
 import {isEvent, set} from "./attr.js";
-import {clear, nest, run, track} from "./track.js";
+import {clear, detach, nest, run, track} from "./track.js";
 
 const TYPE_ELEMENT = 1;
 
@@ -207,18 +207,29 @@ function applyChildren(site, values, context) {
   // so it does not show the internal marker in the rendered markup.
   anchor.data = "";
 
-  // A child owner, so each pass disposes the bindings of the branch it replaces; without
-  // it a binding in a branch that is gone keeps running against a detached node.
-  const region = nest();
+  // Each pass builds under its own owner, so the branch it replaces has its bindings
+  // disposed — without that a binding in a branch that is gone keeps running against a
+  // detached node. A fresh owner rather than a reused one is what keeps a callback that
+  // throws from freezing the mounted DOM: only the failed pass is discarded, and the
+  // current nodes keep live bindings. The callback has to run inside the owner, since the
+  // nodes it builds are what the owner is there to hold.
+  let region = null;
   let nodes = [];
 
   const live = track(() => {
-    let next;
-    clear(region);
-    run(region, () => (next = normalize(call(value, context, anchor), context, anchor, true)));
+    const next = nest();
+    let built;
+    try {
+      run(next, () => (built = normalize(call(value, context, anchor), context, anchor, true)));
+    } catch (error) {
+      detach(next);
+      throw error;
+    }
+    if (region !== null) detach(region);
+    region = next;
     for (const node of nodes) node.remove();
-    anchor.before(...next);
-    nodes = next;
+    anchor.before(...built);
+    nodes = built;
   });
 
   // With no dependencies this can never re-render, so the anchor is not needed and the

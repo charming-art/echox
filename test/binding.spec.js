@@ -164,6 +164,31 @@ describe("reactive text", () => {
 
     expect(node.outerHTML).toBe("<span>0<!----></span>");
   });
+
+  // Tearing the branch down before building its replacement left the old nodes mounted
+  // with their bindings already disposed, so the surviving DOM froze.
+  test("should keep the branch it has live when a child binding throws.", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const d = reactive().state("fail", false).state("n", 1).scope();
+    const node = html`<div>
+      ${() => {
+        if (d.fail) throw new Error("boom");
+        return html`<i>${() => d.n}</i>`;
+      }}
+    </div>`;
+
+    expect(text(node)).toBe("1");
+
+    d.fail = true;
+    await sleep(0);
+    expect(error).toHaveBeenCalled();
+
+    // The branch is still mounted, so its bindings must still be running.
+    d.n = 2;
+    await sleep(0);
+    expect(text(node)).toBe("2");
+    error.mockRestore();
+  });
 });
 
 describe("reactive data joins", () => {

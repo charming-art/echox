@@ -43,8 +43,12 @@ class Reactive {
       for (const define of this._effects) {
         let cleanup;
         track(() => {
+          // Forgotten before it runs, so a define that throws does not leave the same
+          // teardown behind to run a second time on the next pass.
+          const previous = cleanup;
+          cleanup = undefined;
           // Outside tracking: state the cleanup reads is not a dependency of the effect.
-          if (isFunction(cleanup)) untracked(cleanup);
+          if (isFunction(previous)) untracked(previous);
           cleanup = define(scope);
         });
         // Registered with the owner rather than held here, so clearing an owner anywhere
