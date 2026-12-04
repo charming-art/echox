@@ -1,4 +1,4 @@
-import {clear, nest, read, run, track, update, written} from "./track.js";
+import {clear, nest, read, run, track, untracked, update, written} from "./track.js";
 
 const TYPE_FRAGMENT = 11;
 
@@ -40,14 +40,15 @@ class Reactive {
   scope() {
     if (this._scope !== null) return this._scope;
 
-    const scope = (this._scope = materialize(this._defs));
     this._owner = nest();
+    const scope = (this._scope = materialize(this._defs, this._owner));
 
     run(this._owner, () => {
       for (const define of this._effects) {
         let cleanup;
         track(() => {
-          if (isFunction(cleanup)) cleanup();
+          // Outside tracking: state the cleanup reads is not a dependency of the effect.
+          if (isFunction(cleanup)) untracked(cleanup);
           cleanup = define(scope);
         });
         this._cleanups.push(() => isFunction(cleanup) && cleanup());
@@ -72,7 +73,7 @@ class Reactive {
   }
 }
 
-function materialize(defs) {
+function materialize(defs, owner) {
   const states = new Map();
   for (const [key, def] of defs) states.set(key, {...def, deps: new Set()});
 
@@ -80,10 +81,12 @@ function materialize(defs) {
     get(target, key) {
       const state = states.get(key);
       if (state === undefined) return target[key];
-      // Computed states resolve on first read, so definition order does not matter.
+      // Computed states resolve on first read, so definition order does not matter. The
+      // scope owns them, not whichever binding read first: owned by a data join's clone,
+      // a computed would be disposed for good by the next re-join.
       if (state.value === UNSET) {
         state.value = undefined;
-        track(() => (scope[key] = state.define(scope)));
+        run(owner, () => track(() => (scope[key] = state.define(scope))));
       }
       read(state);
       return state.value;
@@ -115,15 +118,22 @@ function observe(node, dispose) {
   }
 }
 
-function sweep() {
+function sweep(records) {
+  // Mounting is read from the records as well as from the tree: a root appended and
+  // removed again inside one batch is already disconnected by the time this runs, and
+  // looking only at the tree would leave it undisposed for good.
+  const added = new Set();
+  for (const record of records) for (const node of record.addedNodes) added.add(node);
+
   for (let i = views.length - 1; i >= 0; i--) {
     const view = views[i];
     if (view.nodes.some(isConnected)) {
       view.mounted = true;
-    } else if (view.mounted) {
-      views.splice(i, 1);
-      view.dispose();
+      continue;
     }
+    if (!view.mounted && !view.nodes.some((node) => added.has(node))) continue;
+    views.splice(i, 1);
+    view.dispose();
   }
 }
 

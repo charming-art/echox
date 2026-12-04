@@ -170,9 +170,16 @@ function applyChildren(site, values, context) {
   // The comment marker stays as an anchor so the binding can re-render in place, emptied
   // so it does not show the internal marker in the rendered markup.
   anchor.data = "";
+
+  // A child owner, so each pass disposes the bindings of the branch it replaces; without
+  // it a binding in a branch that is gone keeps running against a detached node.
+  const region = nest();
   let nodes = [];
+
   const live = track(() => {
-    const next = normalize(call(value, context, anchor), context, anchor);
+    let next;
+    clear(region);
+    run(region, () => (next = normalize(call(value, context, anchor), context, anchor)));
     for (const node of nodes) node.remove();
     anchor.before(...next);
     nodes = next;

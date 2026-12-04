@@ -352,6 +352,143 @@ describe("reactive().scope()", () => {
   });
 });
 
+describe("effect lifetime", () => {
+  // The computed used to be owned by whichever binding read it first. Read first inside a
+  // join clone, the next re-join disposed it for good and its value froze.
+  test("should keep a computed alive that was first read inside a join clone.", async () => {
+    const d = reactive()
+      .state("n", 1)
+      .state("items", [1])
+      .computed("double", (s) => s.n * 2)
+      .scope();
+    const node = html`<ul>
+      <li ${{data: () => d.items, textContent: () => d.double}}></li>
+    </ul>`;
+
+    expect(node.querySelector("li").textContent).toBe("2");
+    d.n = 505;
+    await sleep(0);
+    expect(node.querySelector("li").textContent).toBe("1010");
+  });
+
+  // A re-join clears the bindings of the clones it replaces. Those bindings could be
+  // pending in the same flush, and re-running them put them back in the dependency set.
+  test("should not resurrect clone bindings a re-join disposed in the same flush.", async () => {
+    const binding = vi.fn((v) => v);
+    const d = reactive().state("items", [1, 2, 3]).state("tick", 0).scope();
+    html`<ul>
+      <li ${{data: () => d.items, title: (v) => `${binding(v)}-${d.tick}`}}></li>
+    </ul>`;
+
+    expect(binding).toHaveBeenCalledTimes(3);
+
+    d.items = [1];
+    d.tick = 1;
+    await sleep(0);
+
+    // One clone survives, so one binding should answer the next change.
+    binding.mockClear();
+    d.tick = 2;
+    await sleep(0);
+    expect(binding).toHaveBeenCalledTimes(1);
+  });
+
+  test("should stop a binding in a branch a reactive child replaced.", async () => {
+    const binding = vi.fn((d) => d.tick);
+    const d = reactive().state("show", true).state("tick", 0).scope();
+    html`<div>${() => (d.show ? html`<i ${{title: () => binding(d)}}></i>` : null)}</div>`;
+
+    expect(binding).toHaveBeenCalledTimes(1);
+
+    d.show = false;
+    await sleep(0);
+
+    binding.mockClear();
+    d.tick = 1;
+    await sleep(0);
+    expect(binding).not.toHaveBeenCalled();
+  });
+
+  test("should dispose a binding created while re-rendering.", async () => {
+    const binding = vi.fn((d) => d.tick);
+    const rx = reactive().state("show", false).state("tick", 0);
+    const d = rx.scope();
+    const node = rx.view(() => html`<div>${() => (d.show ? html`<i ${{title: () => binding(d)}}></i>` : null)}</div>`);
+
+    document.body.append(node);
+    d.show = true;
+    await sleep(0);
+    expect(binding).toHaveBeenCalledTimes(1);
+
+    rx.dispose();
+    binding.mockClear();
+    d.tick = 1;
+    await sleep(0);
+    expect(binding).not.toHaveBeenCalled();
+  });
+
+  // A throwing effect used to abandon the rest of the batch, and left the pending set in
+  // place so update never queued another microtask and every later change was dropped.
+  test("should report a throwing effect and keep going.", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const d = reactive().state("n", 0).scope();
+
+    // Registered first, so it throws before the binding below is reached.
+    html`<i
+      >${() => {
+        if (d.n > 0) throw new Error("echox test: boom");
+        return d.n;
+      }}</i
+    >`;
+    const node = html`<b>${() => d.n}</b>`;
+
+    d.n = 1;
+    await sleep(0);
+    expect(error).toHaveBeenCalled();
+    expect(node.textContent).toBe("1"); // The rest of the batch still ran.
+
+    d.n = 2;
+    await sleep(0);
+    expect(node.textContent).toBe("2"); // And the scheduler is not wedged.
+
+    error.mockRestore();
+  });
+
+  test("should not make state an effect's dependency by reading it in a cleanup.", async () => {
+    const effect = vi.fn();
+    const d = reactive()
+      .state("a", 0)
+      .state("b", 0)
+      .effect((s) => {
+        effect(s.a);
+        return () => s.b;
+      })
+      .scope();
+
+    expect(effect).toHaveBeenCalledTimes(1);
+    d.b = 1;
+    await sleep(0);
+    expect(effect).toHaveBeenCalledTimes(1);
+
+    d.a = 1;
+    await sleep(0);
+    expect(effect).toHaveBeenCalledTimes(2);
+  });
+
+  // A node appended and removed inside one mutation batch is already disconnected when
+  // the observer runs, so mounting has to be learned from the records too.
+  test("should dispose a view mounted and removed inside one batch.", async () => {
+    const cleanup = vi.fn();
+    const rx = reactive().effect(() => cleanup);
+    const node = rx.view(() => document.createElement("div"));
+
+    document.body.append(node);
+    node.remove();
+    await sleep(0);
+    expect(cleanup).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("reactive().dispose()", () => {
   test("should run effect cleanups exactly once.", () => {
     const cleanup = vi.fn();
