@@ -1,10 +1,12 @@
-import {clear, nest, read, run, track, untracked, update, written} from "./track.js";
+import {clear, nest, onCleanup, read, run, track, untracked, update, written} from "./track.js";
 
 const TYPE_FRAGMENT = 11;
 
 const UNSET = Symbol("unset");
 
 const isFunction = (value) => typeof value === "function";
+
+const DISPOSED = "echox: this reactive has been disposed";
 
 // Views awaiting teardown, swept when the document changes.
 const views = [];
@@ -21,8 +23,8 @@ class Reactive {
     this._effects = [];
     this._scope = null;
     this._owner = null;
-    this._cleanups = [];
     this._mounted = 0;
+    this._disposed = false;
   }
   state(key, value) {
     this._defs.set(key, {key, value, define: null});
@@ -39,6 +41,7 @@ class Reactive {
   // Materializes the scope and runs the effects, after every definition is registered so
   // declaration order does not matter. Idempotent, so view can build on it.
   scope() {
+    if (this._disposed) throw new Error(DISPOSED);
     if (this._scope !== null) return this._scope;
 
     this._owner = nest();
@@ -52,7 +55,9 @@ class Reactive {
           if (isFunction(cleanup)) untracked(cleanup);
           cleanup = define(scope);
         });
-        this._cleanups.push(() => isFunction(cleanup) && cleanup());
+        // Registered with the owner rather than held here, so clearing an owner anywhere
+        // in the tree runs it — a component inside a data join's row included.
+        onCleanup(() => isFunction(cleanup) && cleanup());
       }
     });
 
@@ -86,9 +91,8 @@ class Reactive {
     return node;
   }
   dispose() {
+    this._disposed = true;
     if (this._owner !== null) clear(this._owner);
-    for (const cleanup of this._cleanups) cleanup();
-    this._cleanups.length = 0;
   }
 }
 

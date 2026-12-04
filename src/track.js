@@ -127,9 +127,16 @@ function flush() {
 // Owners form a tree, so disposing a component also disposes the bindings created inside
 // it, including those a data join made for clones it has since replaced.
 export function nest() {
-  const node = {effects: [], children: []};
+  const node = {effects: [], cleanups: [], children: []};
   owner?.children.push(node);
   return node;
+}
+
+// Registers a teardown with the current owner, run when that owner is cleared. Lifetime
+// lives in the owner tree and nowhere else, so clearing an owner releases everything
+// made under it — a nested component's effect cleanups included.
+export function onCleanup(callback) {
+  owner?.cleanups.push(callback);
 }
 
 export function run(node, callback) {
@@ -147,6 +154,18 @@ export function clear(node) {
   node.children.length = 0;
   for (const effect of node.effects) untrack(effect);
   node.effects.length = 0;
+
+  // Effects are untracked first, so nothing can re-run while tearing down. One cleanup
+  // that throws must not strand the rest, and clearing also happens during a re-render,
+  // where a throw would be uncatchable.
+  for (const cleanup of node.cleanups) {
+    try {
+      cleanup();
+    } catch (error) {
+      console.error(error);
+    }
+  }
+  node.cleanups.length = 0;
 }
 
 // Runs callback under a fresh owner, returning a dispose for everything it created.

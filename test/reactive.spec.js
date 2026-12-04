@@ -554,7 +554,64 @@ describe("effect lifetime", () => {
   });
 });
 
+describe("cleanup ownership", () => {
+  // Cleanups used to be held on the builder, so clearing an owner stopped a nested
+  // component's effects without ever running their cleanups.
+  test("should run a nested component's cleanups when its parent is disposed.", () => {
+    const cleanup = vi.fn();
+    const Child = () =>
+      reactive()
+        .state("n", 0)
+        .effect(() => cleanup)
+        .view((d) => html`<b>${() => d.n}</b>`);
+
+    const parent = reactive().state("x", 0);
+    parent.view(() => html`<div>${Child()}</div>`);
+
+    expect(cleanup).not.toHaveBeenCalled();
+    parent.dispose();
+    expect(cleanup).toHaveBeenCalledTimes(1);
+  });
+
+  // A re-join discards every clone, so each row's component is torn down. Whether the
+  // list is in the document used to decide whether the cleanups ran at all.
+  test.each([
+    ["mounted", true],
+    ["detached", false],
+  ])("should run a row component's cleanups when a %s list shrinks.", async (_, mount) => {
+    const cleanup = vi.fn();
+    const Row = () =>
+      reactive()
+        .state("n", 0)
+        .effect(() => cleanup)
+        .view((d) => html`<b>${() => d.n}</b>`);
+
+    const d = reactive().state("items", [1, 2, 3]).scope();
+    const list = html`<ul>
+      <li ${{data: () => d.items}}>${() => Row()}</li>
+    </ul>`;
+    if (mount) document.body.append(list);
+
+    expect(cleanup).not.toHaveBeenCalled();
+
+    d.items = [1];
+    await sleep(0);
+    expect(cleanup).toHaveBeenCalledTimes(3);
+
+    if (mount) list.remove();
+  });
+});
+
 describe("reactive().dispose()", () => {
+  test("should reject reuse of a disposed builder.", () => {
+    const rx = reactive().state("n", 0);
+    rx.scope();
+    rx.dispose();
+
+    expect(() => rx.scope()).toThrow(/has been disposed/);
+    expect(() => rx.view(() => html`<b />`)).toThrow(/has been disposed/);
+  });
+
   test("should run effect cleanups exactly once.", () => {
     const cleanup = vi.fn();
     const rx = reactive()
