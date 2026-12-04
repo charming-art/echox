@@ -1,4 +1,4 @@
-import {set} from "./attr.js";
+import {isEvent, set} from "./attr.js";
 import {clear, nest, run, track} from "./track.js";
 
 const TYPE_ELEMENT = 1;
@@ -175,8 +175,10 @@ function indexOf(string) {
 
 function applyAttributes(node, attrs, context) {
   for (const [key, value] of Object.entries(attrs)) {
-    // Listeners are not tracked; re-running one would only re-register it.
-    if (key.startsWith("on")) set(node, key, listener(value, node, context));
+    // Listeners are not tracked; re-running one would only re-register it. The test for
+    // one is shared with attr, which used to accept an "On" prefix this did not: OnClick
+    // took the binding path instead, so it was called once at render and never again.
+    if (isEvent(key)) set(node, key, listener(value, node, context));
     // Tracking every function is what makes a binding live. One that reads no state
     // collects no dependencies and so simply runs once, like a plain data callback.
     else if (isFunction(value)) track(() => set(node, key, call(value, context, node)));

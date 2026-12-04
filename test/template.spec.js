@@ -20,6 +20,18 @@ describe("template events", () => {
     expect(click).toHaveBeenCalledWith(event, root, undefined, undefined, undefined);
   });
 
+  // attr accepted an "On" prefix that applyAttributes did not, so this took the binding
+  // path: called once during render, with its return value registered as the listener.
+  test("should register a listener however the prefix is capitalized.", () => {
+    for (const key of ["onclick", "onClick", "Onclick", "OnClick"]) {
+      const click = vi.fn();
+      const node = html`<button ${{[key]: click}} />`;
+      expect(click, key).not.toHaveBeenCalled();
+      node.click();
+      expect(click, key).toHaveBeenCalledTimes(1);
+    }
+  });
+
   test("should pass the datum to a data-driven listener.", () => {
     const click = vi.fn();
     const root = svg`<svg ${{data: [1, 2, 3], onclick: click}} />`;

@@ -10,7 +10,7 @@ const listeners = new WeakMap();
 
 const isFunction = (value) => typeof value === "function";
 
-const isEvent = (key) => key.startsWith("on") || key.startsWith("On");
+export const isEvent = (key) => key.startsWith("on") || key.startsWith("On");
 
 // Kebab-case attributes are typically written in snake_case.
 const kebab = (key) => key.replace(/_/g, "-");
