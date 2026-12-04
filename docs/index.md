@@ -401,6 +401,17 @@ reactive()
   });
 ```
 
+An effect may write state it also reads, which is how a value is normalized as it changes. Its own write re-runs it, so the write has to settle — write the same value the second time, and the effect stops there:
+
+```js
+reactive()
+  .state("page", 1)
+  .state("pages", 10)
+  .effect((d) => (d.page = Math.min(Math.max(d.page, 1), d.pages)));
+```
+
+One that never settles, such as `d.n++`, is a circular dependency: updates are abandoned after a thousand passes and the reason is logged.
+
 ## _reactive_.**scope()** {#reactive-scope}
 
 Materializes the scope, runs the effects and returns the scope. Use it for state that is not tied to one view — a store several views read, or state driven from outside a template.

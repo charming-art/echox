@@ -1,4 +1,4 @@
-import {clear, nest, onCleanup, read, run, track, untracked, update, written} from "./track.js";
+import {clear, nest, onCleanup, read, run, track, untracked, update} from "./track.js";
 
 const UNSET = Symbol("unset");
 
@@ -98,12 +98,10 @@ function materialize(defs, owner) {
     set(target, key, value) {
       const state = states.get(key);
       if (state === undefined) return (target[key] = value), true;
+      // Nothing to do when the value is unchanged, which is also what lets an effect
+      // write what it reads: its own write is what re-runs it, and an idempotent one
+      // settles on the second pass.
       if (state.value !== value) {
-        // Marks a self-write, so an effect that writes what it reads is not its own
-        // dependency. Recorded only when something changed: an identity write is no write
-        // at all, and used to drop the dependency anyway, so an effect that normalizes a
-        // value it reads stopped re-running the first time it had nothing to normalize.
-        written(state);
         state.value = value;
         update(state);
       }

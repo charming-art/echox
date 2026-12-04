@@ -120,29 +120,45 @@ describe("reactive", () => {
     expect(effect).toHaveBeenCalledTimes(3);
   });
 
-  test("reactive() should not make a self-writing effect its own dependency.", async () => {
-    const effect = vi.fn((d) => d.count++);
-    reactive().state("count", 0).effect(effect).scope();
-    await sleep(0);
-    expect(effect).toHaveBeenCalledTimes(1);
-  });
-
-  // A self-write was recorded before the equality check, so writing back the value it
-  // already held dropped the dependency just as a real write does, and the effect stopped.
-  test("reactive() should keep a dependency an effect only writes back unchanged.", async () => {
+  // A state the effect writes used to be excluded from its dependencies, which cost an
+  // effect that normalizes what it reads its reactivity for good. It is an ordinary
+  // dependency now: the effect re-runs on its own write and settles once there is nothing
+  // left to change.
+  test("reactive() should keep an effect live when it writes what it reads.", async () => {
     const effect = vi.fn((d) => (d.count = Math.min(d.count, 10)));
     const d = reactive().state("count", 0).effect(effect).scope();
 
     expect(effect).toHaveBeenCalledTimes(1);
 
-    d.count = 5; // Within range, so the effect writes 5 back over 5.
+    d.count = 5; // Within range, so the effect writes 5 back over 5 and settles at once.
     await sleep(0);
     expect(effect).toHaveBeenCalledTimes(2);
     expect(d.count).toBe(5);
 
-    d.count = 7;
+    d.count = 50; // Out of range, so the write clamps and the effect re-runs on it.
     await sleep(0);
-    expect(effect).toHaveBeenCalledTimes(3);
+    expect(d.count).toBe(10);
+    expect(effect).toHaveBeenCalledTimes(4);
+
+    d.count = 7; // Still live after clamping.
+    await sleep(0);
+    expect(d.count).toBe(7);
+    expect(effect).toHaveBeenCalledTimes(5);
+  });
+
+  // The alternative to excluding a self-write: one that never settles is a circular
+  // dependency like any other, and is reported rather than left to hang.
+  test("reactive() should report an effect whose own write never settles.", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const d = reactive()
+      .state("count", 0)
+      .effect((s) => s.count++)
+      .scope();
+
+    d.count = 100;
+    await sleep(0);
+    expect(error).toHaveBeenCalledWith(expect.stringContaining("circular dependency"));
+    error.mockRestore();
   });
 
   test("reactive() should allow method names as state names.", () => {

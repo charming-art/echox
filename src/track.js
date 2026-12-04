@@ -16,33 +16,32 @@ let updates = null; // States changed since the last flush, or null when none ar
 // Runs effect, recording the state it reads. Returns whether it ended up with any
 // dependencies, which tells a caller whether this binding can ever re-run.
 export function track(effect) {
-  // Drop the previous dependencies, or an effect would keep re-running for a state that
-  // a conditional branch no longer reads.
   const states = effect._states;
-  if (states) for (const state of states) state.deps.delete(effect);
-
   const previous = active;
-  const current = (active = {getters: new Set(), setters: new Set()});
+  const current = (active = {effect, getters: new Set()});
   try {
     effect();
   } catch (error) {
-    // Put the previous dependencies back. They were dropped above and the throw skips the
-    // re-registration below, so a binding that threw once would be left out of every
-    // later update: reported once, then silently never run again.
-    if (states) for (const state of states) state.deps.add(effect);
+    // A binding that threw must not be left out of every later update: it is reported
+    // once and has to run again. So keep what it depended on before, alongside whatever
+    // it managed to read this time.
+    if (states) for (const state of states) read(state);
     throw error;
   } finally {
     active = previous;
+    effect._states = current.getters;
   }
 
-  let tracked = false;
-  for (const state of current.getters) {
-    // A state both read and written by one effect is a self-cycle, not a dependency.
-    if (current.setters.has(state)) continue;
-    state.deps.add(effect);
-    tracked = true;
-  }
-  effect._states = current.getters;
+  // Dependencies are reconciled after the run rather than dropped before it, so the effect
+  // is a dependency of each state as it reads it. That is what makes an effect that writes
+  // what it reads behave the same way whatever else reads that state: its own write always
+  // has a listener, so it always queues another pass, which settles when the write stops
+  // changing anything and is reported as a circular dependency when it does not. Dropping
+  // them first left the write visible only when a sibling reader kept the set non-empty.
+  // Removal still has to happen, or the effect would keep re-running for a state a
+  // conditional branch no longer reads.
+  if (states) for (const state of states) if (!current.getters.has(state)) state.deps.delete(effect);
+  const tracked = current.getters.size > 0;
 
   // An effect with no dependencies can never re-run, so no owner needs to hold it. The
   // owner is claimed on the first tracked run and kept for every later one, so a binding
@@ -57,11 +56,9 @@ export function track(effect) {
 }
 
 export function read(state) {
-  active?.getters.add(state);
-}
-
-export function written(state) {
-  active?.setters.add(state);
+  if (active === null) return;
+  active.getters.add(state);
+  state.deps.add(active.effect);
 }
 
 export function update(state) {
@@ -96,8 +93,9 @@ function flush() {
   // update from ever queueing another microtask, silently freezing every later change.
   try {
     while (updates.size) {
-      // Two effects writing each other's state would never settle. Report and stop,
-      // rather than throwing from a microtask where nothing can catch it.
+      // Effects writing each other's state, or one writing what it reads without
+      // settling, would never finish. Report and stop, rather than throwing from a
+      // microtask where nothing can catch it.
       if (++n > MAX_FLUSH) {
         console.error("echox: circular dependency, updates did not settle");
         return;
