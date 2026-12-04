@@ -1,4 +1,4 @@
-import {derive, detach, nest, onCleanup, read, run, track, untracked, update} from "./track.js";
+import {derive, detach, nest, onCleanup, read, run, track, untrack, untracked, update} from "./track.js";
 
 const UNSET = Symbol("unset");
 
@@ -107,33 +107,52 @@ function materialize(defs, owner) {
     get(target, key) {
       const state = states.get(key);
       if (state === undefined) return target[key];
-      // Computed states resolve on first read, so definition order does not matter. The
-      // scope owns them, not whichever binding read first: owned by a data join's clone,
-      // a computed would be disposed for good by the next re-join.
-      if (state.value === UNSET) {
-        state.value = undefined;
-        // Derived rather than plain: the scheduler runs it ahead of the effects that read
-        // this key, so none of them sees a value one write behind.
-        run(owner, () => derive(() => (scope[key] = state.define(scope))));
-      }
+      // Computed states resolve on first read, so definition order does not matter.
+      if (state.value === UNSET) resolve(scope, state, owner);
       read(state);
       return state.value;
     },
     set(target, key, value) {
       const state = states.get(key);
       if (state === undefined) return (target[key] = value), true;
-      // Nothing to do when the value is unchanged, which is also what lets an effect
-      // write what it reads: its own write is what re-runs it, and an idempotent one
-      // settles on the second pass.
-      if (state.value !== value) {
-        state.value = value;
-        update(state);
-      }
+      write(state, value);
       return true;
     },
   });
 
   return scope;
+}
+
+// Resolves a computed on its first read. The scope owns it, not whichever binding read
+// first: owned by a data join's clone, a computed would be disposed for good by the next
+// re-join.
+function resolve(scope, state, owner) {
+  const recompute = () => write(state, state.define(scope));
+  // Cleared before the define runs, so a define that reads its own key sees undefined
+  // rather than re-entering this branch forever.
+  state.value = undefined;
+  try {
+    // Derived rather than plain: the scheduler runs it ahead of the effects that read this
+    // key, so none of them sees a value one write behind.
+    run(owner, () => derive(recompute));
+  } catch (error) {
+    // Left unresolved rather than resolved to undefined: the half-made effect is dropped
+    // and the sentinel put back, so the next read runs the define again. Keeping the
+    // cleared value answered undefined for every later read, long after whatever the
+    // define tripped over was gone.
+    untrack(recompute);
+    state.value = UNSET;
+    throw error;
+  }
+}
+
+// Nothing to do when the value is unchanged, which is also what lets an effect write what
+// it reads: its own write is what re-runs it, and an idempotent one settles on the second
+// pass.
+function write(state, value) {
+  if (state.value === value) return;
+  state.value = value;
+  update(state);
 }
 
 export default function reactive() {

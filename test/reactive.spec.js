@@ -320,6 +320,42 @@ describe("reactive", () => {
     error.mockRestore();
   });
 
+  test("reactive().computed(key, fn) should resolve on a later read after a define throws.", () => {
+    // The sentinel that marks the key unresolved used to be cleared before the define ran
+    // and never put back, so a define that threw left the key undefined for every later
+    // read — long after whatever it tripped over was gone.
+    let boom = true;
+    const d = reactive()
+      .state("a", 1)
+      .computed("b", (d) => {
+        if (boom) throw new Error("boom");
+        return d.a * 2;
+      })
+      .scope();
+
+    expect(() => d.b).toThrow(/boom/);
+    boom = false;
+    expect(d.b).toBe(2);
+  });
+
+  test("reactive().computed(key, fn) should keep deriving after a define throws once.", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const seen = [];
+    const d = reactive()
+      .state("a", null)
+      .computed("length", (d) => d.a.length)
+      .effect((d) => seen.push([d.a?.length, d.length]))
+      .scope();
+
+    // The effect threw on the first pass, reading a computed whose define threw too.
+    expect(seen).toEqual([]);
+    d.a = "abc";
+    await sleep(0);
+    // One consistent pair: a computed that threw is still scheduled ahead of its readers.
+    expect(seen).toEqual([[3, 3]]);
+    error.mockRestore();
+  });
+
   test("reactive() should allow method names as state names.", () => {
     const d = reactive().state("state", 1).state("effect", 2).state("view", 3).scope();
     expect(d.state).toBe(1);

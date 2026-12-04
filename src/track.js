@@ -16,6 +16,18 @@ let updates = null; // States changed since the last flush, or null when none ar
 // Runs effect, recording the state it reads. Returns whether it ended up with any
 // dependencies, which tells a caller whether this binding can ever re-run.
 export function track(effect) {
+  return claim(effect, false);
+}
+
+// Tracks an effect that writes state other effects read — a computed. The scheduler runs
+// these before plain effects in the same flush, so nothing observes a derived value that
+// is one write behind the state it derives from.
+export function derive(effect) {
+  return claim(effect, true);
+}
+
+// Claims a function as an effect and runs it for the first time.
+function claim(effect, derived) {
   // An effect's dependencies and owner are kept on the function itself, so tracking one
   // function twice collapses the two into a single effect, owned by whichever tracked it
   // first: the other owner can never dispose it. Each call needs a function of its own.
@@ -28,18 +40,12 @@ export function track(effect) {
   } else if (effect._states?.size || effect._owner !== undefined) {
     throw new Error("echox: this effect is already tracked; track a function of its own");
   }
+  // Marked past the guard but before the first run, so a computed whose define throws is
+  // still scheduled as a computed. Marking it after the run left one that threw on its
+  // first pass scheduled as a plain effect for good, and the readers it shares a pass with
+  // went back to seeing it one write behind.
+  effect._derived = derived;
   return retrack(effect);
-}
-
-// Tracks an effect that writes state other effects read — a computed. The scheduler runs
-// these before plain effects in the same flush, so nothing observes a derived value that
-// is one write behind the state it derives from.
-export function derive(effect) {
-  // Marked after tracking, never before: track rejects a function that is already an
-  // effect, and marking first would promote that live plain effect to a derived one.
-  const live = track(effect);
-  effect._derived = true;
-  return live;
 }
 
 // Re-runs an effect that is already tracked, which only the scheduler does.
