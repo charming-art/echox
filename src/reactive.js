@@ -8,6 +8,8 @@ const DISPOSED = "echox: this reactive has been disposed";
 
 const MATERIALIZED = "echox: this reactive is already materialized; declare before scope or view";
 
+const computedWrite = (key) => `echox: "${key}" is computed; write the state it derives from`;
+
 // A lazy builder. State, computed and effect definitions are collected, then scope
 // materializes them and runs the effects, and view renders the DOM. Because the
 // builder and the scope are separate objects, method names are never reserved as state
@@ -115,6 +117,10 @@ function materialize(defs, owner) {
     set(target, key, value) {
       const state = states.get(key);
       if (state === undefined) return (target[key] = value), true;
+      // A computed key is the define's to write. Allowed through, the write cleared the
+      // sentinel that marks the key unresolved, so the define never ran and the key stayed
+      // whatever had been assigned — a computed that silently stopped deriving.
+      if (state.define !== null) throw new Error(computedWrite(key));
       write(state, value);
       return true;
     },

@@ -356,6 +356,30 @@ describe("reactive", () => {
     error.mockRestore();
   });
 
+  test("reactive() should reject a write to a computed key.", () => {
+    const d = reactive()
+      .state("a", 1)
+      .computed("b", (d) => d.a * 2)
+      .scope();
+
+    expect(() => (d.b = 99)).toThrow(/"b" is computed/);
+    expect(d.b).toBe(2);
+  });
+
+  test("reactive() should reject a write to a computed key before its first read.", async () => {
+    const d = reactive()
+      .state("a", 1)
+      .computed("b", (d) => d.a * 2)
+      .scope();
+
+    // Allowed through, this write cleared the sentinel, so the define never ran: the key
+    // answered 99 for good and stopped deriving, with no error.
+    expect(() => (d.b = 99)).toThrow(/"b" is computed/);
+    d.a = 10;
+    await sleep(0);
+    expect(d.b).toBe(20);
+  });
+
   test("reactive() should allow method names as state names.", () => {
     const d = reactive().state("state", 1).state("effect", 2).state("view", 3).scope();
     expect(d.state).toBe(1);
