@@ -33,8 +33,13 @@ export const SVG = {rawText: new Set(["script", "style"]), selfClosing: true};
 const FOREIGN = new Set(["svg", "math"]);
 
 // Inside foreign content these are HTML integration points: their children are parsed as
-// HTML again, so <foreignObject><textarea> is raw text while <svg><textarea> is not.
-const INTEGRATION = new Set(["foreignobject", "desc", "title", "mi", "mo", "mn", "ms", "mtext", "annotation-xml"]);
+// HTML again, so <foreignObject><textarea> is raw text while <svg><textarea> is not. Which
+// names count depends on the namespace — <mi> is one in MathML and an unknown element in
+// SVG — and merging the two made the scanner stricter than the parser it models.
+const INTEGRATION = {
+  svg: new Set(["foreignobject", "desc", "title"]),
+  math: new Set(["mi", "mo", "mn", "ms", "mtext", "annotation-xml"]),
+};
 
 const SPACE = /\s/;
 
@@ -112,10 +117,21 @@ function markup(strings, dialect) {
 
 // The rules in force where the scanner stands: the dialect of the tag function, unless an
 // <svg> or <math> is open, and then SVG's — or HTML's again inside an integration point.
+// Foreign content is foreign content either way: MathML has no raw text of its own and
+// honours a self-closing tag just as SVG does.
 function rulesOf(state, dialect) {
-  const tag = state.context[state.context.length - 1];
-  if (tag === undefined) return dialect;
-  return FOREIGN.has(tag) ? SVG : HTML;
+  const open = state.context[state.context.length - 1];
+  if (open === undefined) return dialect;
+  return open.html ? HTML : SVG;
+}
+
+// The namespace whose integration points apply where the scanner stands, or null in HTML.
+function namespaceOf(state, dialect) {
+  const open = state.context[state.context.length - 1];
+  if (open !== undefined) return open.html ? null : open.tag;
+  // An svg template is foreign content from its first tag, with no <svg> of its own to
+  // open it: the wrapper the parser needs is added after the markup is scanned.
+  return dialect === SVG ? "svg" : null;
 }
 
 // Tracks tag, quote and raw-text state so a ">" inside an attribute value does not read
@@ -180,11 +196,17 @@ function scan(string, state, dialect) {
         if (state.closing) {
           // Popped by name, not blindly: an unclosed boundary inside this one would
           // otherwise leave the wrong rules in force for the rest of the template.
-          const index = state.context.lastIndexOf(state.tag);
-          if (index >= 0) state.context.length = index;
+          for (let k = state.context.length - 1; k >= 0; k--) {
+            if (state.context[k].tag !== state.tag) continue;
+            state.context.length = k;
+            break;
+          }
         } else if (!closed) {
-          if (FOREIGN.has(state.tag)) state.context.push(state.tag);
-          else if (outer === SVG && INTEGRATION.has(state.tag)) state.context.push(state.tag);
+          const namespace = namespaceOf(state, dialect);
+          if (FOREIGN.has(state.tag)) state.context.push({tag: state.tag, html: false});
+          else if (namespace !== null && INTEGRATION[namespace].has(state.tag)) {
+            state.context.push({tag: state.tag, html: true});
+          }
         }
       } else if (SPACE.test(character)) {
         // Whitespace is allowed between "=" and the value, so it ends a value only once

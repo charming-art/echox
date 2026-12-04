@@ -422,6 +422,52 @@ describe("template parsing", () => {
     expect(svg`<foreignObject><div>${"x"}</div></foreignObject>`.querySelector("div").textContent).toBe("x");
   });
 
+  // SVG's integration points and MathML's were one set, and either was honoured in either
+  // namespace: <mi> inside an <svg> switched to HTML rules, so the slash on a <title />
+  // there stopped being honoured and the raw text it opened swallowed the rest.
+  test("should honour each namespace's own integration points.", () => {
+    // <mi> is an integration point in MathML and an unknown element in SVG; <title> is one
+    // in SVG and an unknown element in MathML. In neither case is <textarea> raw text.
+    expect(
+      html`<svg>
+        <mi><textarea>${"x"}</textarea></mi>
+      </svg>`.querySelector("textarea").textContent,
+    ).toBe("x");
+    expect(html`<math><title><textarea>${"x"}</textarea></title></math>`.querySelector("textarea").textContent).toBe(
+      "x",
+    );
+    // Where it is an integration point, HTML's raw text applies again.
+    expect(
+      () =>
+        html`<math
+          ><mtext><textarea>${"x"}</textarea></mtext></math
+        >`,
+    ).toThrow(/inside <textarea>/);
+    expect(
+      () =>
+        html`<math
+          ><annotation-xml><textarea>${"x"}</textarea></annotation-xml></math
+        >`,
+    ).toThrow(/inside <textarea>/);
+    expect(
+      () =>
+        html`<div>
+          <math><mi>a</mi></math
+          ><textarea>${"x"}</textarea>
+        </div>`,
+    ).toThrow(/inside <textarea>/);
+  });
+
+  test("should honour a self-closing tag inside an unknown foreign element.", () => {
+    const nodes = html`<svg>
+        <mi><title /></mi>
+        <circle ${{r: 5}} /></svg
+      ><span>${"x"}</span>`;
+    const [subtree, span] = [...nodes.childNodes].filter((n) => n.nodeType === 1);
+    expect(subtree.querySelector("circle").getAttribute("r")).toBe("5");
+    expect(span.textContent).toBe("x");
+  });
+
   // The close was found by name alone, so </stylex> ended raw text that the parser keeps
   // open, and a marker after it reached the DOM as its own source text.
   test("should not let a near-miss end tag close raw text.", () => {
