@@ -127,6 +127,28 @@ describe("template interpolation", () => {
     expect(circles[0]).not.toBe(circles[1]);
   });
 
+  // The returned node used to be cloned again on the way out, because applyChildren had
+  // already made the call, so a per-datum listener was left behind on the discarded copy.
+  test("should keep a listener on a node a function child returned per datum.", () => {
+    const click = vi.fn();
+    const root = html`<ul>
+      <li ${{data: [1, 2]}}>${(d) => html`<b ${{onclick: click}}>${d}</b>`}</li>
+    </ul>`;
+
+    const bolds = root.querySelectorAll("b");
+    expect(bolds).toHaveLength(2);
+    expect(Array.from(bolds, (b) => b.textContent)).toEqual(["1", "2"]);
+
+    bolds[0].click();
+    bolds[1].click();
+    expect(click).toHaveBeenCalledTimes(2);
+  });
+
+  // A function in an array used to reach the DOM as its own source text outside a join.
+  test("should call a function nested in an array child.", () => {
+    expect(html`<div>${[() => "a", () => "b"]}</div>`.textContent).toBe("ab");
+  });
+
   test("should keep 0 but drop null, undefined and false.", () => {
     expect(html`<div>${[0, null, undefined, false, "x"]}</div>`.textContent).toBe("0x");
   });

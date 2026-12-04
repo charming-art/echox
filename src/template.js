@@ -165,7 +165,7 @@ function listener(value, node, context) {
 function applyChildren(site, values, context) {
   const value = values[site.index];
   const anchor = site.node;
-  if (!isFunction(value)) return anchor.replaceWith(...normalize(value, context, anchor));
+  if (!isFunction(value)) return anchor.replaceWith(...normalize(value, context, anchor, false));
 
   // The comment marker stays as an anchor so the binding can re-render in place, emptied
   // so it does not show the internal marker in the rendered markup.
@@ -179,7 +179,7 @@ function applyChildren(site, values, context) {
   const live = track(() => {
     let next;
     clear(region);
-    run(region, () => (next = normalize(call(value, context, anchor), context, anchor)));
+    run(region, () => (next = normalize(call(value, context, anchor), context, anchor, true)));
     for (const node of nodes) node.remove();
     anchor.before(...next);
     nodes = next;
@@ -190,15 +190,19 @@ function applyChildren(site, values, context) {
   if (!live) anchor.remove();
 }
 
-function normalize(value, context, node) {
+// fresh says the value was produced by a call made for this position, so any node in it
+// is this position's own. A constant is shared by every datum instead, and has to be
+// cloned, or each datum would move the one node rather than get a copy.
+function normalize(value, context, node, fresh) {
   const nodes = [];
   for (const child of [value].flat(Infinity)) {
-    const driven = isFunction(child) && context !== null;
-    const resolved = driven ? call(child, context, node) : child;
+    // A function is called wherever it appears, in or out of a data join. Left uncalled,
+    // it used to reach the DOM as its own source text.
+    const called = isFunction(child);
+    const resolved = called ? call(child, context, node) : child;
     if (isFalsy(resolved)) continue;
     if (!isNode(resolved)) nodes.push(document.createTextNode(String(resolved)));
-    // A node reaching several datums has to be cloned, or each datum would move the one.
-    else nodes.push(driven || context === null ? resolved : resolved.cloneNode(true));
+    else nodes.push(fresh || called || context === null ? resolved : resolved.cloneNode(true));
   }
   return nodes;
 }
