@@ -104,7 +104,10 @@ function scan(string, state, dialect) {
       const close = string.toLowerCase().indexOf(`</${state.raw}`, i);
       if (close < 0) return;
       state.raw = null;
-      i = close + 2;
+      // Resumed at the "<", so the end tag is read like any other: skipping past it left
+      // the scanner outside a tag with stale state, and an interpolation among that end
+      // tag's attributes was neither applied nor reported.
+      i = close;
       continue;
     }
     if (state.comment) {

@@ -346,6 +346,20 @@ describe("template parsing", () => {
   test("should reject interpolating in a closing tag.", () => {
     expect(() => html`<p>hi</p ${{class: "a"}}>`).toThrow(/closing tag/);
     expect(() => svg`<g>hi</g ${{class: "a"}}>`).toThrow(/closing tag/);
+    // Leaving raw text skipped past the "</", so these end tags were never read as tags
+    // and an interpolation among their attributes was neither applied nor reported.
+    expect(() => html`<style>a</style ${{class: "x"}}>`).toThrow(/closing tag/);
+    expect(() => html`<title>a</title class=${"x"}>`).toThrow(/closing tag/);
+  });
+
+  test("should carry on after a raw-text element closes.", () => {
+    const node = html`<div>
+      <style>
+        a</style
+      ><title>b</title><i ${{id: "c"}}></i>${"kid"}
+    </div>`;
+    expect(node.querySelector("i").id).toBe("c");
+    expect(node.textContent.replace(/\s+/g, "")).toBe("abkid");
   });
 
   // Reporting anything that opened with "::" and a digit rejected ordinary comments: a
