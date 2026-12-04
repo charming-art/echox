@@ -51,17 +51,31 @@ export default function template(parse) {
 // inside a tag and as a comment node otherwise. Comments let the parser split surrounding
 // text, so markers mixed into text — and several in one text node — both work.
 function markup(strings) {
-  const state = {inTag: false, closing: false, quote: null, raw: null, tag: "", value: false};
+  const state = {
+    inTag: false,
+    closing: false,
+    quote: null,
+    raw: null,
+    comment: false,
+    tag: "",
+    equals: false,
+    value: false,
+  };
   let markup = "";
   for (let i = 0; i < strings.length; i++) {
     scan(strings[i], state);
     markup += strings[i];
     if (i === strings.length - 1) break;
     if (state.raw) throw new Error(`echox: cannot interpolate inside <${state.raw}>`);
+    if (state.comment) throw new Error("echox: cannot interpolate inside a comment");
+    // A marker here would be read as an attribute name, so the tag would come out named
+    // after the interpolation rather than its value. Nothing is dynamic about a tag name.
+    if (/<\/?$/.test(markup)) throw new Error("echox: cannot interpolate a tag name");
     // Quoted or not, an interpolation standing in for part of an attribute's value is the
     // same mistake and gets the same message. Reading it off the scanner catches
-    // class=a${x}, which a test for a trailing "=" missed.
-    if (state.quote || state.value) throw new Error(ATTRIBUTE_VALUE);
+    // class=a${x}, which a test for a trailing "=" missed, and class= ${x}, where the
+    // space used to end a value that had not started.
+    if (state.quote || state.equals || state.value) throw new Error(ATTRIBUTE_VALUE);
     if (!state.inTag) markup += `<!--::${i + 1}::-->`;
     else markup += ` ::${i + 1}:: `;
   }
@@ -80,23 +94,42 @@ function scan(string, state) {
       i = close + 2;
       continue;
     }
+    if (state.comment) {
+      const close = string.indexOf("-->", i);
+      if (close < 0) return;
+      state.comment = false;
+      i = close + 3;
+      continue;
+    }
     const character = string[i];
     if (state.quote) {
       if (character === state.quote) state.quote = null;
     } else if (state.inTag) {
       if (character === '"' || character === "'") {
         state.quote = character;
+        state.equals = false;
         state.value = false;
       } else if (character === "=") {
-        state.value = true;
+        state.equals = true;
       } else if (character === ">") {
         state.inTag = false;
+        state.equals = false;
         state.value = false;
         if (!state.closing && RAW_TEXT.has(state.tag)) state.raw = state.tag;
       } else if (SPACE.test(character)) {
-        state.value = false;
+        // Whitespace is allowed between "=" and the value, so it ends a value only once
+        // one has started; otherwise class= ${x} read as a bare attribute name and the
+        // marker reached the DOM.
+        if (state.value) state.equals = state.value = false;
+      } else if (state.equals) {
+        state.value = true;
       }
     } else if (character === "<") {
+      if (string.startsWith("<!--", i)) {
+        state.comment = true;
+        i += 4;
+        continue;
+      }
       // A "<" opens a tag only when a name follows it. Anything else is text, the way the
       // HTML parser reads it, and must not leave the scanner thinking it is in a tag —
       // which turned a later interpolation into an attribute marker in the middle of text.
@@ -151,9 +184,11 @@ function siteOf(node, values) {
     if (index === null) continue;
     node.removeAttribute(name);
     const value = values[index];
-    // Falsy passes, so ${on && {...}} adds nothing rather than throwing. Anything else
-    // that is not an attribute object is a mistake, and used to vanish without a word.
-    if (isFalsy(value)) continue;
+    // Any falsy value adds nothing, so ${on && {...}} and ${items.length && {...}} both
+    // pass. Unlike a child, where 0 and "" are text worth rendering, there is nothing here
+    // for them to mean. Anything else that is not an attribute object is a mistake, and
+    // used to vanish without a word.
+    if (!value) continue;
     if (!isOptions(value)) throw new Error(`echox: ${TAG_OBJECT}`);
     options = Object.assign(options ?? {}, value);
   }

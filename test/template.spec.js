@@ -229,6 +229,25 @@ describe("template parsing", () => {
     expect(() => html`<p class=${"x"}>hi</p>`).toThrow(/attribute value/);
     // Appended to an unquoted value, which reported the wrong mistake.
     expect(() => html`<p class="a${"x"}">hi</p>`).toThrow(/attribute value/);
+    // Whitespace is legal between "=" and the value, and used to end a value that had not
+    // started, so the marker reached the DOM as class="::1::".
+    // prettier-ignore
+    expect(() => html`<p class= ${"x"}>hi</p>`).toThrow(/attribute value/);
+  });
+
+  // A marker in a comment is read as a nested comment, which cannot nest: the marker and
+  // the rest of the comment both came out as text.
+  test("should reject interpolating inside a comment.", () => {
+    expect(() => html`<div><!-- ${"x"} --></div>`).toThrow(/inside a comment/);
+    const node = html`<div><!-- hi --><i>a</i></div>`;
+    expect(node.innerHTML).toBe("<!-- hi --><i>a</i>");
+  });
+
+  // Nothing about a tag name is dynamic, and a marker there is read as an attribute name,
+  // so the tag used to come out named after the interpolation.
+  test("should reject interpolating a tag name.", () => {
+    expect(() => html`<${"div"}>hi</div>`).toThrow(/tag name/);
+    expect(() => html`<div>hi</${"div"}>`).toThrow(/tag name/);
   });
 
   test("should accept an attribute object straight after a quoted value.", () => {
@@ -248,6 +267,10 @@ describe("template parsing", () => {
     const node = html`<div ${{id: "x"}} ${on && {class: "active"}} />`;
     expect(node.id).toBe("x");
     expect(node.hasAttribute("class")).toBe(false);
+    // Only null, undefined and false used to pass, so the common length guard threw.
+    const items = [];
+    expect(html`<div ${items.length && {class: "x"}} />`.hasAttribute("class")).toBe(false);
+    expect(html`<div ${"" && {class: "x"}} />`.hasAttribute("class")).toBe(false);
     expect(html`<div ${null} />`.getAttributeNames()).toEqual([]);
   });
 
