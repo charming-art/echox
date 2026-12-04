@@ -352,6 +352,76 @@ describe("template parsing", () => {
     expect(() => html`<title>a</title class=${"x"}>`).toThrow(/closing tag/);
   });
 
+  // The dialect was fixed per tag function, so HTML's rules were applied inside an <svg>,
+  // where the parser is in foreign content: a <title /> there trapped the scanner in raw
+  // text and every interpolation after it was reported as being inside a <title>.
+  test("should read an <svg> subtree of an HTML template by SVG rules.", () => {
+    const node = html`<div>
+      <svg><title /></svg><span>${"hi"}</span>
+    </div>`;
+    expect(node.querySelector("span").textContent).toBe("hi");
+    // <title> and <textarea> are ordinary elements in foreign content, so a marker in one
+    // is a child like any other.
+    expect(
+      html`<div>
+        <svg><title>${"t"}</title></svg>
+      </div>`.querySelector("title").textContent,
+    ).toBe("t");
+    // <script> and <style> are raw text in both dialects.
+    expect(
+      () =>
+        html`<div>
+          <svg>
+            <style>
+              ${"x"}
+            </style>
+          </svg>
+        </div>`,
+    ).toThrow(/inside <style>/);
+    expect(
+      () =>
+        html`<div>
+          <svg>
+            <script>
+              ${"x"};
+            </script>
+          </svg>
+        </div>`,
+    ).toThrow(/inside <script>/);
+  });
+
+  test("should return to HTML rules where foreign content ends.", () => {
+    // After the subtree closes, however it closed: in HTML the parser honours the slash on
+    // <svg> itself, since the element is foreign content.
+    expect(
+      () =>
+        html`<div>
+          <svg><circle /></svg><textarea>${"x"}</textarea>
+        </div>`,
+    ).toThrow(/inside <textarea>/);
+    expect(() => html`<div><svg /><textarea>${"x"}</textarea></div>`).toThrow(/inside <textarea>/);
+    // And inside an integration point, whose children the parser parses as HTML again.
+    expect(
+      () =>
+        html`<div>
+          <svg>
+            <foreignObject><textarea>${"x"}</textarea></foreignObject>
+          </svg>
+        </div>`,
+    ).toThrow(/inside <textarea>/);
+    // Even when an <svg> of its own opened and closed in between.
+    expect(
+      () =>
+        html`<svg>
+          <foreignObject
+            ><svg><circle /></svg><textarea>${"x"}</textarea></foreignObject
+          >
+        </svg>`,
+    ).toThrow(/inside <textarea>/);
+    // A child marker is still a child marker there.
+    expect(svg`<foreignObject><div>${"x"}</div></foreignObject>`.querySelector("div").textContent).toBe("x");
+  });
+
   // The close was found by name alone, so </stylex> ended raw text that the parser keeps
   // open, and a marker after it reached the DOM as its own source text.
   test("should not let a near-miss end tag close raw text.", () => {
