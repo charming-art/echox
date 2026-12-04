@@ -285,8 +285,9 @@ describe("template parsing", () => {
     expect(node.hasAttribute("class")).toBe(false);
     // Only null, undefined and false used to pass, so the common length guard threw.
     const items = [];
+    const label = "";
     expect(html`<div ${items.length && {class: "x"}} />`.hasAttribute("class")).toBe(false);
-    expect(html`<div ${"" && {class: "x"}} />`.hasAttribute("class")).toBe(false);
+    expect(html`<div ${label && {class: "x"}} />`.hasAttribute("class")).toBe(false);
     expect(html`<div ${null} />`.getAttributeNames()).toEqual([]);
   });
 

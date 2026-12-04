@@ -116,7 +116,7 @@ function materialize(defs, owner) {
     },
     set(target, key, value) {
       const state = states.get(key);
-      if (state === undefined) return (target[key] = value), true;
+      if (state === undefined) return ((target[key] = value), true);
       // A computed key is the define's to write. Allowed through, the write cleared the
       // sentinel that marks the key unresolved, so the define never ran and the key stayed
       // whatever had been assigned — a computed that silently stopped deriving.
