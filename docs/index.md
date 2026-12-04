@@ -506,4 +506,6 @@ const node = reactive()
   .view((d) => (track(() => (document.title = `Count: ${d.count}`)), html`<span />`));
 ```
 
+Give each call a function of its own. An effect's dependencies and its owner are kept on the function itself, so tracking one function twice would make a single effect that only the first owner could dispose; `track` throws rather than let that pass.
+
 [effect](#reactive-effect) is `track` with a lifetime: it belongs to the chain that declared it, so it is disposed with the view and may return a cleanup. A `track` call inside `view` or `scope` — as above — is owned the same way. One made outside either belongs to nobody, and keeps running for as long as the state it read exists, so prefer `effect` wherever there is a chain to put it on.

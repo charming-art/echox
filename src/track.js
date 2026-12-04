@@ -16,6 +16,18 @@ let updates = null; // States changed since the last flush, or null when none ar
 // Runs effect, recording the state it reads. Returns whether it ended up with any
 // dependencies, which tells a caller whether this binding can ever re-run.
 export function track(effect) {
+  // An effect's dependencies and owner are kept on the function itself, so tracking one
+  // function twice collapses the two into a single effect, owned by whichever tracked it
+  // first: the other owner can never dispose it. Each call needs a function of its own.
+  // One that collected no dependencies holds neither, so it is free to track again, and so
+  // is one whose owner has since disposed it — under whatever owner is current now.
+  if (effect._states?.size) throw new Error("echox: this effect is already tracked; track a function of its own");
+  if (effect._states === null) effect._owner = undefined;
+  return retrack(effect);
+}
+
+// Re-runs an effect that is already tracked, which only the scheduler does.
+function retrack(effect) {
   const states = effect._states;
   const previous = active;
   const current = (active = {effect, getters: new Set()});
@@ -110,7 +122,7 @@ function flush() {
         if (effect._states === null) continue;
         try {
           // Re-run under the owner it was born with, so what it creates is owned too.
-          run(effect._owner, () => track(effect));
+          run(effect._owner, () => retrack(effect));
         } catch (error) {
           // Report and carry on. One broken binding must not abandon the others pending
           // in this batch, and throwing from a microtask is uncatchable anyway.

@@ -146,6 +146,21 @@ describe("reactive", () => {
     expect(effect).toHaveBeenCalledTimes(5);
   });
 
+  // Dependencies and owner are kept on the function, so tracking one twice used to make a
+  // single effect that only the first owner could dispose, silently.
+  test("track(effect) should reject a function it is already tracking.", () => {
+    const d = reactive().state("n", 0).scope();
+    const effect = () => d.n;
+
+    track(effect);
+    expect(() => track(effect)).toThrow(/already tracked/);
+
+    // Nothing is held for a function that read no state, so that one is free to re-track.
+    const bare = () => {};
+    track(bare);
+    expect(() => track(bare)).not.toThrow();
+  });
+
   // The alternative to excluding a self-write: one that never settles is a circular
   // dependency like any other, and is reported rather than left to hang.
   test("reactive() should report an effect whose own write never settles.", async () => {
