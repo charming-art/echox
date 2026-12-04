@@ -80,7 +80,9 @@ export function set(node, key, value) {
 function setListener(node, type, value) {
   const events = listeners.get(node) ?? {};
   const previous = events[type];
-  if (previous !== undefined) node.removeEventListener(type, previous.wrapper);
+  // With the same options it was added under: removeEventListener matches on capture, so a
+  // capturing listener removed without them stayed registered and kept firing.
+  if (previous !== undefined) node.removeEventListener(type, previous.wrapper, previous.options);
   delete events[type];
 
   // undefined removes the listener, like null, rather than registering a non-function
@@ -88,7 +90,7 @@ function setListener(node, type, value) {
   const [listener, options] = Array.isArray(value) ? value : [value];
   if (isFunction(listener)) {
     const wrapper = (event) => listener(event, node, undefined, undefined, undefined);
-    events[type] = {listener, wrapper};
+    events[type] = {listener, wrapper, options};
     node.addEventListener(type, wrapper, options);
   }
 

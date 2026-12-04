@@ -73,6 +73,23 @@ describe("attr", () => {
     expect(click).not.toHaveBeenCalled();
   });
 
+  // The options were not stored, and removeEventListener matches on capture, so replacing
+  // or unsetting a capturing listener left the old one registered and still firing.
+  test("attr(node, event, value) should replace a capturing listener.", () => {
+    const div = document.createElement("div");
+    const click = vi.fn();
+    const click2 = vi.fn();
+    attr(div, "onclick", [click, {capture: true}]);
+    attr(div, "onclick", [click2, {capture: true}]);
+    div.dispatchEvent(new Event("click"));
+    expect(click).not.toHaveBeenCalled();
+    expect(click2).toHaveBeenCalledTimes(1);
+
+    attr(div, "onclick", null);
+    div.dispatchEvent(new Event("click"));
+    expect(click2).toHaveBeenCalledTimes(1);
+  });
+
   test("attr(node, key) should get an attribute.", () => {
     const div = document.createElement("div");
     attr(div, "class", "hello");
