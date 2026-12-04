@@ -22,6 +22,7 @@ class Reactive {
     this._scope = null;
     this._owner = null;
     this._cleanups = [];
+    this._mounted = 0;
   }
   state(key, value) {
     this._defs.set(key, {key, value, define: null});
@@ -58,12 +59,30 @@ class Reactive {
     return scope;
   }
   // Renders the DOM and returns it. The node owns the lifetime: once it has been added to
-  // the document and later removed, the scope is disposed.
+  // the document and later removed, the view is disposed, and the scope with it once no
+  // view is left.
   view(render) {
     const scope = this.scope();
+
+    // A region per view, so unmounting one of several views disposes its own bindings and
+    // leaves the others, which all shared this owner before. Disposing the builder still
+    // reaches every view, since each region is a child of its owner.
     let node;
-    run(this._owner, () => (node = render(scope)));
-    if (node?.nodeType) observe(node, () => this.dispose());
+    let region;
+    run(this._owner, () => {
+      region = nest();
+      run(region, () => (node = render(scope)));
+    });
+
+    if (node?.nodeType) {
+      this._mounted++;
+      observe(node, () => {
+        clear(region);
+        // The scope outlives any one view, so its effects are torn down with the last.
+        if (--this._mounted === 0) this.dispose();
+      });
+    }
+
     return node;
   }
   dispose() {
@@ -110,8 +129,11 @@ function materialize(defs, owner) {
 // never disposed before it is mounted, and a fragment's children are captured up front
 // because appending the fragment empties it.
 function observe(node, dispose) {
-  const nodes = node.nodeType === TYPE_FRAGMENT ? Array.from(node.childNodes) : [node];
-  views.push({nodes, dispose, mounted: false});
+  const roots = node.nodeType === TYPE_FRAGMENT ? Array.from(node.childNodes) : [node];
+  // Held weakly, or this list would keep every view ever rendered alive for the life of
+  // the page, including one built and dropped without being mounted, which nothing else
+  // will ever come back to dispose.
+  views.push({roots: roots.map((root) => new WeakRef(root)), dispose, mounted: false});
   if (observer === null && typeof MutationObserver !== "undefined") {
     observer = new MutationObserver(sweep);
     observer.observe(document, {childList: true, subtree: true});
@@ -127,18 +149,33 @@ function sweep(records) {
 
   for (let i = views.length - 1; i >= 0; i--) {
     const view = views[i];
-    if (view.nodes.some(isConnected)) {
+    const roots = view.roots.map(deref);
+
+    // Nothing left to watch: the roots are gone and no one can mount or remove them now.
+    if (roots.every(isGone)) {
+      views.splice(i, 1);
+      continue;
+    }
+    if (roots.some(isConnected)) {
       view.mounted = true;
       continue;
     }
-    if (!view.mounted && !view.nodes.some((node) => added.has(node))) continue;
+    if (!view.mounted && !roots.some((root) => added.has(root))) continue;
     views.splice(i, 1);
     view.dispose();
   }
 }
 
+function deref(ref) {
+  return ref.deref();
+}
+
+function isGone(node) {
+  return node === undefined;
+}
+
 function isConnected(node) {
-  return node.isConnected;
+  return node?.isConnected === true;
 }
 
 export default function reactive() {

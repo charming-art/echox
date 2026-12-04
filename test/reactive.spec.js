@@ -498,6 +498,48 @@ describe("effect lifetime", () => {
     expect(effect).toHaveBeenCalledTimes(2);
   });
 
+  // Both views shared the builder's owner, so unmounting either disposed the other's
+  // bindings while it was still on the page.
+  test("should not let one view's removal stop another that is still mounted.", async () => {
+    const rx = reactive().state("n", 0);
+    const d = rx.scope();
+    const first = rx.view(() => html`<i>${() => d.n}</i>`);
+    const second = rx.view(() => html`<u>${() => d.n}</u>`);
+
+    document.body.append(first, second);
+    await sleep(0);
+
+    first.remove();
+    await sleep(0);
+
+    d.n = 1;
+    await sleep(0);
+    expect(second.textContent).toBe("1");
+
+    second.remove();
+  });
+
+  test("should run the scope's cleanups once the last view goes.", async () => {
+    const cleanup = vi.fn();
+    const rx = reactive()
+      .state("n", 0)
+      .effect(() => cleanup);
+    rx.scope();
+    const first = rx.view(() => document.createElement("i"));
+    const second = rx.view(() => document.createElement("u"));
+
+    document.body.append(first, second);
+    await sleep(0);
+
+    first.remove();
+    await sleep(0);
+    expect(cleanup).not.toHaveBeenCalled();
+
+    second.remove();
+    await sleep(0);
+    expect(cleanup).toHaveBeenCalledTimes(1);
+  });
+
   // A node appended and removed inside one mutation batch is already disconnected when
   // the observer runs, so mounting has to be learned from the records too.
   test("should dispose a view mounted and removed inside one batch.", async () => {

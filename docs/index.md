@@ -426,7 +426,7 @@ Nothing is mounted, so nothing disposes a scope made this way on its own — cal
 
 Calls [scope](#reactive-scope), then `render(scope)`, and returns the node it produced.
 
-The returned node owns the component's lifetime: once it has been added to the document and later removed, the effects stop and their cleanups run. A node that was never mounted is never disposed.
+The returned node owns the view's lifetime: once it has been added to the document and later removed, the bindings it rendered stop. A node that was never mounted is never disposed.
 
 ```js
 const node = reactive()
@@ -434,8 +434,10 @@ const node = reactive()
   .view((d) => html`<button ${{onclick: () => d.n++}}>${() => d.n}</button>`);
 
 document.body.append(node);
-node.remove(); // effects stop, cleanups run
+node.remove(); // bindings stop, effect cleanups run
 ```
+
+Each view holds its own bindings, so one of several views leaving the document does not disturb the others. The scope outlives any single view, so its effects are torn down with the last one still mounted.
 
 ## _reactive_.**dispose()** {#reactive-dispose}
 
