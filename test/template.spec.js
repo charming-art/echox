@@ -66,8 +66,10 @@ describe("template interpolation", () => {
   // Previously the raw strings were used, so a two-character escape reached the DOM as
   // a backslash and a letter.
   test("should render escape sequences, not their source.", () => {
-    expect(html`<p>a b</p>`.textContent).toBe("a\tb");
-    expect(html`<p>a b</p>`.textContent).toHaveLength(3);
+    // prettier-ignore
+    const node = html`<p>a\tb</p>`;
+    expect(node.textContent).toBe("a\tb");
+    expect(node.textContent).toHaveLength(3);
   });
 });
 
