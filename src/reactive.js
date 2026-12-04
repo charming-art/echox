@@ -1,4 +1,4 @@
-import {clear, nest, onCleanup, read, run, track, untracked, update} from "./track.js";
+import {detach, nest, onCleanup, read, run, track, untracked, update} from "./track.js";
 
 const UNSET = Symbol("unset");
 
@@ -81,7 +81,9 @@ class Reactive {
   // from the DOM, so a view removed from the document keeps running until disposed.
   dispose() {
     this._disposed = true;
-    if (this._owner !== null) clear(this._owner);
+    // Detached rather than cleared: a component disposed inside a longer-lived one would
+    // otherwise leave its spent owner on the parent for the parent's whole life.
+    if (this._owner !== null) detach(this._owner);
   }
 }
 

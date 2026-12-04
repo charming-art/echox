@@ -622,6 +622,26 @@ describe("cleanup ownership", () => {
     expect(cleanup).toHaveBeenCalledTimes(2);
     error.mockRestore();
   });
+
+  // The owner was claimed after the run rather than in its finally, so an effect that
+  // threw on its first run kept its dependencies and re-ran but belonged to nobody: an
+  // effect dispose could not reach, whose retry then fixed its owner as null for good.
+  test("an effect whose first run throws should still be disposable.", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const effect = vi.fn((d) => {
+      if (d.n === 0) throw new Error("boom");
+    });
+    const rx = reactive().state("n", 0).effect(effect);
+    const d = rx.scope();
+
+    expect(effect).toHaveBeenCalledTimes(1);
+
+    rx.dispose();
+    d.n = 1;
+    await sleep(0);
+    expect(effect).toHaveBeenCalledTimes(1);
+    error.mockRestore();
+  });
 });
 
 describe("reactive().dispose()", () => {
@@ -675,6 +695,46 @@ describe("reactive().dispose()", () => {
     d.n = 2;
     await sleep(0);
     expect(node.textContent).toBe("1");
+  });
+
+  // Disposing cleared the owner but left it linked, so a parent that outlives the
+  // children it creates collected a spent owner node for each one.
+  test("should leave nothing of a disposed component on the component that made it.", () => {
+    const parent = reactive().state("n", 0);
+    const cleanup = vi.fn();
+
+    parent.view((d) => {
+      for (let i = 0; i < 5; i++) {
+        const child = reactive()
+          .state("m", i)
+          .effect((c) => (c.m, cleanup));
+        child.scope();
+        child.dispose();
+      }
+      return html`<div>${() => d.n}</div>`;
+    });
+
+    expect(cleanup).toHaveBeenCalledTimes(5);
+    // Only the view's own binding region is left.
+    expect(parent._owner.children).toHaveLength(1);
+  });
+
+  // Detaching must not cost a child the teardown it gets from its parent.
+  test("should still dispose a child the parent outlives it by.", () => {
+    const cleanup = vi.fn();
+    const parent = reactive().state("n", 0);
+
+    parent.view((d) => {
+      reactive()
+        .state("m", 1)
+        .effect((c) => (c.m, cleanup))
+        .scope();
+      return html`<div>${() => d.n}</div>`;
+    });
+
+    expect(cleanup).not.toHaveBeenCalled();
+    parent.dispose();
+    expect(cleanup).toHaveBeenCalledTimes(1);
   });
 
   test("should leave dispose usable as a state name.", () => {

@@ -30,6 +30,17 @@ export function track(effect) {
   } finally {
     active = previous;
     effect._states = current.getters;
+
+    // An effect with no dependencies can never re-run, so no owner needs to hold it. The
+    // owner is claimed on the first tracked run and kept for every later one, so a binding
+    // an effect creates while re-running belongs to the region being re-rendered, and the
+    // effect is never pushed onto its owner twice. Claimed even when the run threw, since
+    // the effect keeps its dependencies and will run again: left unclaimed it was an
+    // effect no dispose could reach, and the retry fixed its owner as null for good.
+    if (current.getters.size > 0 && effect._owner === undefined) {
+      effect._owner = owner ?? null;
+      owner?.effects.push(effect);
+    }
   }
 
   // Dependencies are reconciled after the run rather than dropped before it, so the effect
@@ -41,18 +52,8 @@ export function track(effect) {
   // Removal still has to happen, or the effect would keep re-running for a state a
   // conditional branch no longer reads.
   if (states) for (const state of states) if (!current.getters.has(state)) state.deps.delete(effect);
-  const tracked = current.getters.size > 0;
 
-  // An effect with no dependencies can never re-run, so no owner needs to hold it. The
-  // owner is claimed on the first tracked run and kept for every later one, so a binding
-  // an effect creates while re-running belongs to the region being re-rendered, and the
-  // effect is never pushed onto its owner twice.
-  if (tracked && effect._owner === undefined) {
-    effect._owner = owner ?? null;
-    owner?.effects.push(effect);
-  }
-
-  return tracked;
+  return current.getters.size > 0;
 }
 
 export function read(state) {
@@ -147,7 +148,7 @@ export function run(node, callback) {
   }
 }
 
-export function clear(node) {
+function clear(node) {
   for (const child of node.children) clear(child);
   node.children.length = 0;
   for (const effect of node.effects) untrack(effect);
