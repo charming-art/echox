@@ -435,6 +435,25 @@ reactive()
   .computed("area", (d) => d.x * d.x);
 ```
 
+Computed state is brought up to date before any effect or binding that reads it runs, so a
+value derived from a state is never observed one write behind the state itself — not even
+through a chain of computeds. An effect reading both `count` and a `double` derived from it
+therefore sees one consistent pair per write, and runs once:
+
+```js
+const d = reactive()
+  .state("count", 1)
+  .computed("double", (d) => d.count * 2)
+  .effect((d) => console.log(d.count, d.double)) // Logs 1 2.
+  .scope();
+
+d.count = 3; // Logs 3 6, and only that — never 3 2 first.
+```
+
+A computed whose own value never settles is a circular dependency like any other: updates
+are abandoned after a thousand passes and the reason is logged. The effects waiting on it
+keep the last value they saw rather than running on a moving one.
+
 ## _reactive_.**effect(_effect_)** {#reactive-effect}
 
 Registers a side effect. Effects run once when `scope` or `view` is called — after every definition is registered — and again whenever state they read changes. If `effect(scope)` **returns a function**, it is treated as a cleanup: it runs before the effect re-runs, and once more when the view is disposed.

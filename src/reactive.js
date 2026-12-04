@@ -1,4 +1,4 @@
-import {detach, nest, onCleanup, read, run, track, untracked, update} from "./track.js";
+import {derive, detach, nest, onCleanup, read, run, track, untracked, update} from "./track.js";
 
 const UNSET = Symbol("unset");
 
@@ -112,7 +112,9 @@ function materialize(defs, owner) {
       // a computed would be disposed for good by the next re-join.
       if (state.value === UNSET) {
         state.value = undefined;
-        run(owner, () => track(() => (scope[key] = state.define(scope))));
+        // Derived rather than plain: the scheduler runs it ahead of the effects that read
+        // this key, so none of them sees a value one write behind.
+        run(owner, () => derive(() => (scope[key] = state.define(scope))));
       }
       read(state);
       return state.value;

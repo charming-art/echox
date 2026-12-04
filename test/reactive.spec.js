@@ -98,6 +98,61 @@ describe("reactive", () => {
     expect(build(false).label).toBeUndefined();
   });
 
+  test("reactive().computed(key, fn) should be current before an effect that reads it runs.", async () => {
+    // An effect reading both a state and a computed of that state is queued by the write
+    // itself, so it shared a pass with the computed and ran in whichever order the pending
+    // set happened to yield: half the time it saw [3, 2], a derived value one write behind.
+    const seen = [];
+    const d = reactive()
+      .state("count", 1)
+      .computed("double", (d) => d.count * 2)
+      .effect((d) => seen.push([d.count, d.double]))
+      .scope();
+
+    expect(seen).toEqual([[1, 2]]);
+    d.count = 3;
+    await sleep(0);
+    expect(seen).toEqual([
+      [1, 2],
+      [3, 6],
+    ]);
+  });
+
+  test("reactive().computed(key, fn) should be current through a chain of computeds.", async () => {
+    // Every computed in the chain settles before the effect runs, not just the first.
+    const seen = [];
+    const d = reactive()
+      .state("count", 1)
+      .computed("double", (d) => d.count * 2)
+      .computed("triple", (d) => d.double * 3)
+      .effect((d) => seen.push([d.count, d.triple]))
+      .scope();
+
+    expect(seen).toEqual([[1, 6]]);
+    d.count = 3;
+    await sleep(0);
+    expect(seen).toEqual([
+      [1, 6],
+      [3, 18],
+    ]);
+  });
+
+  test("reactive().computed(key, fn) should be current whatever the declaration order.", async () => {
+    const seen = [];
+    const d = reactive()
+      .effect((d) => seen.push([d.count, d.double]))
+      .computed("double", (d) => d.count * 2)
+      .state("count", 1)
+      .scope();
+
+    d.count = 3;
+    await sleep(0);
+    expect(seen).toEqual([
+      [1, 2],
+      [3, 6],
+    ]);
+  });
+
   test("reactive().computed(key, fn) should chain and batch to one update.", async () => {
     const triple = vi.fn((d) => d.double * 3);
     const d = reactive()
@@ -243,6 +298,25 @@ describe("reactive", () => {
     d.count = 100;
     await sleep(0);
     expect(error).toHaveBeenCalledWith(expect.stringContaining("circular dependency"));
+    error.mockRestore();
+  });
+
+  // Computed state runs ahead of the effects that read it, so a computed that never
+  // settles would hold them back forever. The cap still catches it, and the effects that
+  // waited on it keep the last value they saw rather than running on a moving one.
+  test("reactive() should report a computed whose value never settles.", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const effect = vi.fn();
+    const d = reactive()
+      .state("count", 0)
+      .computed("spin", (d) => (d.spin ?? d.count) + 1)
+      .effect((d) => effect(d.spin))
+      .scope();
+
+    d.count = 1;
+    await sleep(0);
+    expect(error).toHaveBeenCalledWith(expect.stringContaining("circular dependency"));
+    expect(effect).toHaveBeenCalledTimes(1);
     error.mockRestore();
   });
 

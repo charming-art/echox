@@ -31,6 +31,17 @@ export function track(effect) {
   return retrack(effect);
 }
 
+// Tracks an effect that writes state other effects read — a computed. The scheduler runs
+// these before plain effects in the same flush, so nothing observes a derived value that
+// is one write behind the state it derives from.
+export function derive(effect) {
+  // Marked after tracking, never before: track rejects a function that is already an
+  // effect, and marking first would promote that live plain effect to a derived one.
+  const live = track(effect);
+  effect._derived = true;
+  return live;
+}
+
 // Re-runs an effect that is already tracked, which only the scheduler does.
 function retrack(effect) {
   const states = effect._states;
@@ -107,10 +118,13 @@ export function untracked(callback) {
 
 function flush() {
   let n = 0;
-  // Always clear the pending set, even if an effect throws. Leaving it set would stop
-  // update from ever queueing another microtask, silently freezing every later change.
+  // Effects waiting to run, kept across passes rather than recollected each time: a plain
+  // effect held back while a computed catches up has to still be here when it does.
+  const waiting = new Set();
+  // Always clear the changed states, even if an effect throws. Left non-null, update would
+  // never queue another microtask again, silently freezing every later change.
   try {
-    while (updates.size) {
+    while (updates.size || waiting.size) {
       // Effects writing each other's state, or one writing what it reads without
       // settling, would never finish. Report and stop, rather than throwing from a
       // microtask where nothing can catch it.
@@ -118,10 +132,23 @@ function flush() {
         console.error("echox: circular dependency, updates did not settle");
         return;
       }
-      const effects = new Set();
-      for (const state of updates) for (const effect of state.deps) effects.add(effect);
+      for (const state of updates) for (const effect of state.deps) waiting.add(effect);
       updates = new Set();
-      for (const effect of effects) {
+
+      // Computed state is brought up to date first, and plain effects wait for the last of
+      // it. An effect reading both a state and a computed of that state is queued by the
+      // write itself, so it shared a pass with the computed and ran in whichever order the
+      // set happened to yield — seeing, half the time, a derived value one write behind.
+      // Waiting also means it runs once per write instead of once per ordering.
+      const derived = [];
+      for (const effect of waiting) if (effect._derived) derived.push(effect);
+      const batch = derived.length > 0 ? derived : [...waiting];
+
+      // Taken out before any of them runs, so one that queues itself again waits for the
+      // next pass rather than being dropped from this one.
+      for (const effect of batch) waiting.delete(effect);
+
+      for (const effect of batch) {
         // An effect disposed earlier in this same pass — by a join clearing the clones it
         // replaced — must stay disposed, not be re-run and re-registered.
         if (effect._states === null) continue;
