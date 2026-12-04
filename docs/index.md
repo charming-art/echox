@@ -144,6 +144,18 @@ html`<h1 class="${name}"></h1>`; // throws
 html`<h1 ${{class: name}}></h1>`; // do this
 ```
 
+Anything else in that position that is not an attribute object throws too, so the mistake is never silently dropped. A falsy interpolation is allowed and adds nothing, which makes a conditional group of attributes read naturally:
+
+```js
+html`<h1 ${{id: "title"}} ${active && {class: "active"}}></h1>`;
+```
+
+`null`, `undefined` and `false` unset an individual attribute, the same three values that skip a child. A callback that returns nothing therefore leaves the attribute off rather than writing the word `undefined`, and `on && "active"` leaves no class:
+
+```js
+html`<div ${{class: () => on && "active"}}></div>`;
+```
+
 Kebab-case attributes are typically specified in snake_case:
 
 ```js

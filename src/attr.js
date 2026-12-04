@@ -40,21 +40,31 @@ function getterOf(node, key) {
   return (getterCache[id] ??= descriptorOf(protoOf(node), key)?.get ?? 0);
 }
 
+// null, undefined and false all remove, as they all skip a child: a callback that
+// returned nothing should not write the word "undefined" into the markup, and
+// {class: on && "active"} should leave no class. A boolean property is unaffected either
+// way, since node.checked = null is false too.
+const isUnset = (value) => value === null || value === undefined || value === false;
+
 export function set(node, key, value) {
   if (isEvent(key)) return setListener(node, typeOf(key), value);
 
   const name = kebab(key);
   if (name.startsWith("style-")) {
     const property = name.slice(6);
-    if (value === null) node.style.removeProperty(property);
+    if (isUnset(value)) node.style.removeProperty(property);
     else node.style.setProperty(property, value);
     return;
   }
 
   const setter = setterOf(node, name);
-  if (value === null) {
-    if (setter) node[name] = null;
-    else node.removeAttribute(name);
+  if (isUnset(value)) {
+    // Remove the attribute, then clear the property if that is not where the value lived:
+    // textContent has no attribute at all, and a checked input keeps its state once the
+    // attribute goes, since the attribute reflects the default rather than the current
+    // value. Assigning unconditionally instead would write the word "null" into id.
+    node.removeAttribute(name);
+    if (setter && node[name]) node[name] = typeof node[name] === "boolean" ? false : "";
   } else if (setter) {
     setter.call(node, value);
   } else {

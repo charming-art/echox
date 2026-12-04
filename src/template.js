@@ -14,6 +14,8 @@ const RAW_TEXT = new Set(["script", "style", "textarea", "title"]);
 
 const ATTRIBUTE_VALUE = "echox: cannot interpolate an attribute value; interpolate the whole attribute object";
 
+const TAG_OBJECT = "an interpolation in a tag must be an object of attributes";
+
 const isFunction = (value) => typeof value === "function";
 
 const isNode = (value) => value?.nodeType !== undefined;
@@ -126,7 +128,11 @@ function siteOf(node, values) {
     if (index === null) continue;
     node.removeAttribute(name);
     const value = values[index];
-    if (isOptions(value)) options = Object.assign(options ?? {}, value);
+    // Falsy passes, so ${on && {...}} adds nothing rather than throwing. Anything else
+    // that is not an attribute object is a mistake, and used to vanish without a word.
+    if (isFalsy(value)) continue;
+    if (!isOptions(value)) throw new Error(`echox: ${TAG_OBJECT}`);
+    options = Object.assign(options ?? {}, value);
   }
   if (options === null) return null;
 

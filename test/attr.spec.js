@@ -129,3 +129,42 @@ describe("attr", () => {
     expect(attr(svgAnchor, "href")).toBe("#y");
   });
 });
+
+describe("unset values", () => {
+  // A callback that returned nothing used to write the word "undefined" into the markup.
+  test("set(node, key, undefined) should remove an attribute, like null.", () => {
+    const node = html`<div ${{id: "x"}} />`;
+    set(node, "id", undefined);
+    expect(node.hasAttribute("id")).toBe(false);
+  });
+
+  test("set(node, key, false) should remove an attribute, as false skips a child.", () => {
+    const node = html`<div ${{class: "a"}} />`;
+    set(node, "class", false);
+    expect(node.hasAttribute("class")).toBe(false);
+  });
+
+  test("set(node, key, false) should still clear a boolean property.", () => {
+    const node = html`<input ${{type: "checkbox", checked: true}} />`;
+    set(node, "checked", false);
+    expect(node.checked).toBe(false);
+  });
+
+  // Assigning the property instead of removing the attribute wrote the string "null".
+  test("set(node, key, null) should not write the word null into a string property.", () => {
+    const node = html`<div ${{id: "x"}} />`;
+    set(node, "id", null);
+    expect(node.id).toBe("");
+    expect(node.outerHTML).toBe("<div></div>");
+  });
+
+  test("set(node, style, undefined) should remove a style property.", () => {
+    const node = html`<div ${{style_color: "red"}} />`;
+    set(node, "style_color", undefined);
+    expect(node.style.color).toBe("");
+  });
+
+  test("a binding returning undefined should leave no attribute.", () => {
+    expect(html`<div ${{class: () => undefined}} />`.outerHTML).toBe("<div></div>");
+  });
+});

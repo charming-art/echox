@@ -217,6 +217,20 @@ describe("template parsing", () => {
     expect(() => html`<p class=${"x"}>hi</p>`).toThrow(/attribute value/);
   });
 
+  // A non-object in a tag used to be dropped without a word, unlike every other misuse.
+  test("should reject a non-object interpolation in a tag.", () => {
+    expect(() => html`<div ${"oops"} />`).toThrow(/object of attributes/);
+    expect(() => html`<div ${[1, 2]} />`).toThrow(/object of attributes/);
+  });
+
+  test("should let a falsy interpolation in a tag add nothing.", () => {
+    const on = false;
+    const node = html`<div ${{id: "x"}} ${on && {class: "active"}} />`;
+    expect(node.id).toBe("x");
+    expect(node.hasAttribute("class")).toBe(false);
+    expect(html`<div ${null} />`.getAttributeNames()).toEqual([]);
+  });
+
   test("should reject interpolating inside raw text.", () => {
     expect(
       () =>
