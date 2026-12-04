@@ -1,365 +1,823 @@
-import {test, expect, describe, vi} from "vitest";
-import {reactive, track} from "../src/index.js";
+import {describe, expect, test, vi} from "vitest";
+import {reactive, html, track} from "../src/index.js";
 import {sleep} from "./sleep.js";
 
 describe("reactive", () => {
-  test("reactive() should return a reactive state with defaults.", () => {
-    const rx = reactive();
-    expect(rx).toBeDefined();
-    expect(rx._defs).toEqual({});
-    expect(rx.__states__).toEqual({});
-    expect(rx._effects).toEqual([]);
+  test("reactive().state(key, value) should define readable state.", () => {
+    const d = reactive().state("count", 0).state("name", "John").scope();
+    expect(d.count).toBe(0);
+    expect(d.name).toBe("John");
   });
 
-  test("reactive.state(key, value) should define a reactive state.", () => {
-    const [state] = reactive().state("count", 0).join();
-    expect(state.count).toBe(0);
+  test("reactive().state(key, value) should be assignable.", () => {
+    const d = reactive().state("count", 0).scope();
+    d.count++;
+    expect(d.count).toBe(1);
   });
 
-  test("reactive.state(key, value) should define multiple reactive states.", () => {
-    const [state] = reactive().state("count", 0).state("name", "John").join();
-    expect(state.count).toBe(0);
-    expect(state.name).toBe("John");
+  test("reactive() chain should return the builder itself.", () => {
+    const s = reactive();
+    expect(s.state("count", 0)).toBe(s);
+    expect(s.computed("double", (d) => d.count * 2)).toBe(s);
+    expect(s.effect(() => {})).toBe(s);
   });
 
-  test("reactive.state(key, value) should return itself.", () => {
-    const rx = reactive();
-    expect(rx.state("count", 0)).toBe(rx);
-  });
-
-  test("reactive.state(key, value) should be able to update state with reactive.join().", () => {
-    const [state] = reactive().state("count", 0).join();
-    expect(state.count).toBe(0);
-    state.count++;
-    expect(state.count).toBe(1);
-  });
-
-  test("reactive.drive(key, fn) should return itself.", () => {
-    const rx = reactive();
-    expect(rx.computed("double", (s) => s.count * 2)).toBe(rx);
-  });
-
-  test("reactive.computed(key, fn) should define a derived state.", async () => {
-    const [state] = reactive()
+  test("reactive().computed(key, fn) should derive state.", async () => {
+    const d = reactive()
       .state("count", 0)
-      .computed("double", (s) => s.count * 2)
-      .join();
+      .computed("double", (d) => d.count * 2)
+      .scope();
 
-    expect(state.double).toBe(0);
-    state.count++;
+    expect(d.double).toBe(0);
+    d.count++;
     await sleep(0);
-    expect(state.double).toBe(2);
+    expect(d.double).toBe(2);
   });
 
-  test("reactive.computed(key, fn) should only update one time when deps update.", async () => {
-    const double = vi.fn((s) => s.count * 2);
-    const [state] = reactive().state("count", 0).computed("double", double).join();
-    state.count++;
-    state.count++;
-    await sleep(0);
-    expect(double).toHaveBeenCalledTimes(0);
-    expect(state.double).toBe(4);
-    expect(double).toHaveBeenCalledTimes(1);
-  });
-
-  test("reactive.computed(key, fn) should define chained states.", async () => {
-    const [state] = reactive()
+  test("reactive().computed(key, fn) should not care about definition order.", async () => {
+    const d = reactive()
+      .computed("double", (d) => d.count * 2)
       .state("count", 0)
-      .computed("double", (s) => s.count * 2)
-      .computed("triple", (s) => s.double * 3)
-      .join();
+      .scope();
 
-    expect(state.triple).toBe(0);
-    state.count++;
+    expect(d.double).toBe(0);
+    d.count++;
     await sleep(0);
-    expect(state.triple).toBe(6);
+    expect(d.double).toBe(2);
   });
 
-  test("reactive.computed(key, fn) don't care about the order of definitions.", async () => {
-    const [state] = reactive()
-      .computed("double", (s) => s.count * 2)
+  test("reactive().computed(key, fn) should chain and batch to one update.", async () => {
+    const triple = vi.fn((d) => d.double * 3);
+    const d = reactive()
       .state("count", 0)
-      .join();
+      .computed("double", (d) => d.count * 2)
+      .computed("triple", triple)
+      .scope();
 
-    expect(state.double).toBe(0);
-    state.count++;
+    expect(d.triple).toBe(0);
+    expect(triple).toHaveBeenCalledTimes(1);
+    d.count++;
+    d.count++;
     await sleep(0);
-    expect(state.double).toBe(2);
+    expect(d.triple).toBe(12);
+    expect(triple).toHaveBeenCalledTimes(2);
   });
 
-  test("reactive.effect(effect) should return itself.", () => {
-    const rx = reactive();
-    expect(rx.effect(() => {})).toBe(rx);
+  test("reactive().effect(fn) should run once at view, after all definitions.", () => {
+    const effect = vi.fn((d) => d.count);
+    reactive().effect(effect).state("count", 7).scope();
+    expect(effect).toHaveBeenCalledTimes(1);
+    expect(effect).toHaveBeenLastCalledWith(expect.objectContaining({}));
   });
 
-  test("reactive.effect(effect) should not call the effect before joining.", () => {
-    let count = 0;
-    reactive().effect(() => (count = 1));
-    expect(count).toBe(0);
-  });
-
-  test("reactive.effect(effect) should call the effect immediately after joining.", () => {
-    let count = 0;
-    reactive()
-      .effect(() => (count = 1))
-      .join();
-    expect(count).toBe(1);
-  });
-
-  test("reactive.effect(effect) should call when states update", async () => {
-    const effect = vi.fn((s) => s.count);
-    const [state] = reactive().state("count", 0).effect(effect).join();
-    state.count++;
-    state.count++;
-    state.count++;
+  test("reactive().effect(fn) should re-run when read state changes, batched.", async () => {
+    const effect = vi.fn((d) => d.count);
+    const d = reactive().state("count", 0).effect(effect).scope();
+    expect(effect).toHaveBeenCalledTimes(1);
+    d.count++;
+    d.count++;
+    d.count++;
     await sleep(0);
     expect(effect).toHaveBeenCalledTimes(2);
   });
 
-  test("reactive.effect(effect) should only collect functional disposes.", () => {
-    const rx = reactive();
-    rx.effect(() => 1)
-      .effect(() => "string")
-      .effect(() => {})
-      .effect(() => null)
-      .effect(() => ({}))
-      .effect(() => () => {})
-      .join();
-    expect(rx._disposes.length).toBe(1);
+  test("reactive().effect(fn) should not re-run when the value is unchanged.", async () => {
+    const effect = vi.fn((d) => d.count);
+    const d = reactive().state("count", 0).effect(effect).scope();
+    d.count = 0;
+    await sleep(0);
+    expect(effect).toHaveBeenCalledTimes(1);
   });
 
-  test("reactive.effect(effect) should dispose resources", async () => {
-    const d = vi.fn(() => {});
-    const d1 = vi.fn(() => {});
-    const [, dispose] = reactive()
-      .effect(() => d)
-      .effect(() => d1)
-      .join();
-    expect(d).toHaveBeenCalledTimes(0);
-    expect(d1).toHaveBeenCalledTimes(0);
-    dispose();
-    expect(d).toHaveBeenCalledTimes(1);
-    expect(d1).toHaveBeenCalledTimes(1);
+  test("reactive().effect(fn) should run its cleanup before each re-run.", async () => {
+    const cleanup = vi.fn();
+    const d = reactive()
+      .state("count", 0)
+      .effect((d) => (d.count, cleanup))
+      .scope();
+
+    expect(cleanup).toHaveBeenCalledTimes(0);
+    d.count++;
+    await sleep(0);
+    expect(cleanup).toHaveBeenCalledTimes(1);
   });
 
-  test("reactive.join() should return a reactive state.", () => {
-    const [state] = reactive().state("count", 0).join();
-    expect(state.count).toBe(0);
+  test("reactive() should track new deps gained in a conditional branch.", async () => {
+    const effect = vi.fn((d) => d.count > 0 && d.name);
+    const d = reactive().state("count", 0).state("name", "jack").effect(effect).scope();
+
+    expect(effect).toHaveBeenCalledTimes(1);
+    d.name = "jane"; // Not yet a dependency.
+    await sleep(0);
+    expect(effect).toHaveBeenCalledTimes(1);
+
+    d.count++;
+    await sleep(0);
+    expect(effect).toHaveBeenCalledTimes(2);
+
+    d.name = "jim"; // Now a dependency.
+    await sleep(0);
+    expect(effect).toHaveBeenCalledTimes(3);
   });
 
-  test("track(callback) should call callback at next animation frame.", async () => {
-    const [state] = reactive().state("count", 0).join();
+  // A state the effect writes used to be excluded from its dependencies, which cost an
+  // effect that normalizes what it reads its reactivity for good. It is an ordinary
+  // dependency now: the effect re-runs on its own write and settles once there is nothing
+  // left to change.
+  test("reactive() should keep an effect live when it writes what it reads.", async () => {
+    const effect = vi.fn((d) => (d.count = Math.min(d.count, 10)));
+    const d = reactive().state("count", 0).effect(effect).scope();
 
-    const el = document.createElement("div");
-    const update = vi.fn(() => (el.textContent = state.count));
-    track(update);
-    expect(el.outerHTML).toBe(`<div>0</div>`);
-    expect(update).toHaveBeenCalledTimes(1);
+    expect(effect).toHaveBeenCalledTimes(1);
 
-    state.count++;
-    expect(el.outerHTML).toBe(`<div>0</div>`);
-    expect(update).toHaveBeenCalledTimes(1);
+    d.count = 5; // Within range, so the effect writes 5 back over 5 and settles at once.
+    await sleep(0);
+    expect(effect).toHaveBeenCalledTimes(2);
+    expect(d.count).toBe(5);
+
+    d.count = 50; // Out of range, so the write clamps and the effect re-runs on it.
+    await sleep(0);
+    expect(d.count).toBe(10);
+    expect(effect).toHaveBeenCalledTimes(4);
+
+    d.count = 7; // Still live after clamping.
+    await sleep(0);
+    expect(d.count).toBe(7);
+    expect(effect).toHaveBeenCalledTimes(5);
+  });
+
+  // Dependencies and owner are kept on the function, so tracking one twice used to make a
+  // single effect that only the first owner could dispose, silently.
+  test("track(effect) should reject a function it is already tracking.", () => {
+    const d = reactive().state("n", 0).scope();
+    const effect = () => d.n;
+
+    track(effect);
+    expect(() => track(effect)).toThrow(/already tracked/);
+
+    // Nothing is held for a function that read no state, so that one is free to re-track.
+    const bare = () => {};
+    track(bare);
+    expect(() => track(bare)).not.toThrow();
+  });
+
+  // Testing the dependencies alone let through a function whose dependencies had shrunk
+  // to none but which an owner still held — the leak the guard is there for.
+  test("track(effect) should reject one still owned, whatever it last read.", async () => {
+    const d = reactive().state("n", 0).scope();
+    let reading = true;
+    const effect = () => {
+      if (reading) d.n;
+    };
+
+    reactive().view(() => (track(effect), html`<i></i>`));
+    reading = false;
+    d.n = 1; // Re-runs once more, reading nothing this time.
     await sleep(0);
 
-    expect(el.outerHTML).toBe(`<div>1</div>`);
+    expect(effect._states.size).toBe(0);
+    expect(() => track(effect)).toThrow(/already tracked/);
+  });
+
+  // The alternative to excluding a self-write: one that never settles is a circular
+  // dependency like any other, and is reported rather than left to hang.
+  test("reactive() should report an effect whose own write never settles.", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const d = reactive()
+      .state("count", 0)
+      .effect((s) => s.count++)
+      .scope();
+
+    d.count = 100;
+    await sleep(0);
+    expect(error).toHaveBeenCalledWith(expect.stringContaining("circular dependency"));
+    error.mockRestore();
+  });
+
+  test("reactive() should allow method names as state names.", () => {
+    const d = reactive().state("state", 1).state("effect", 2).state("view", 3).scope();
+    expect(d.state).toBe(1);
+    expect(d.effect).toBe(2);
+    expect(d.view).toBe(3);
+  });
+
+  test("reactive().view(render) should return what render returns.", () => {
+    const el = document.createElement("div");
+    expect(reactive().view(() => el)).toBe(el);
+  });
+});
+
+describe("track", () => {
+  test("track(fn) should run immediately and re-run on change.", async () => {
+    const d = reactive().state("count", 0).scope();
+    const el = document.createElement("div");
+    const update = vi.fn(() => (el.textContent = d.count));
+
+    track(update);
+    expect(el.textContent).toBe("0");
+
+    d.count++;
+    await sleep(0);
+    expect(el.textContent).toBe("1");
     expect(update).toHaveBeenCalledTimes(2);
-
-    state.count++;
-    await sleep(0);
-    expect(el.outerHTML).toBe(`<div>2</div>`);
-    expect(update).toHaveBeenCalledTimes(3);
   });
 
-  test("track(callback) should not call callback when state is not updated.", async () => {
-    const [state] = reactive().state("count", 0).join();
-
+  test("track(fn) should keep updating a node that is mounted later.", async () => {
+    const d = reactive().state("count", 0).scope();
     const el = document.createElement("div");
-    const update = vi.fn(() => (el.textContent = state.count));
-    track(update);
-    expect(el.outerHTML).toBe(`<div>0</div>`);
-    expect(update).toHaveBeenCalledTimes(1);
+    track(() => (el.textContent = d.count));
 
-    state.count = 0;
+    await sleep(20); // Previously a GC timer dropped unmounted effects here.
+    document.body.append(el);
+    d.count = 5;
     await sleep(0);
-
-    expect(el.outerHTML).toBe(`<div>0</div>`);
-    expect(update).toHaveBeenCalledTimes(1);
-  });
-
-  test("track(callback) should merge multiple updates into one.", async () => {
-    const [state] = reactive().state("count", 0).join();
-
-    const el = document.createElement("div");
-    const update = vi.fn(() => (el.textContent = state.count));
-    track(update);
-    expect(el.outerHTML).toBe(`<div>0</div>`);
-    expect(update).toHaveBeenCalledTimes(1);
-
-    state.count++;
-    state.count++;
-    state.count++;
-    await sleep(0);
-
-    expect(el.outerHTML).toBe(`<div>3</div>`);
-    expect(update).toHaveBeenCalledTimes(2);
-  });
-
-  test("track(callback) should track multiple states.", async () => {
-    const [state] = reactive().state("count", 0).state("name", "John").join();
-
-    const el = document.createElement("div");
-    const update = vi.fn(() => (el.textContent = `${state.name} ${state.count}`));
-    track(update);
-    expect(el.outerHTML).toBe(`<div>John 0</div>`);
-    expect(update).toHaveBeenCalledTimes(1);
-
-    state.count++;
-    await sleep(0);
-    expect(el.outerHTML).toBe(`<div>John 1</div>`);
-    expect(update).toHaveBeenCalledTimes(2);
-
-    state.name = "Jane";
-    await sleep(0);
-    expect(el.outerHTML).toBe(`<div>Jane 1</div>`);
-    expect(update).toHaveBeenCalledTimes(3);
-
-    state.count++;
-    state.name = "Jack";
-    await sleep(0);
-    expect(el.outerHTML).toBe(`<div>Jack 2</div>`);
-    expect(update).toHaveBeenCalledTimes(4);
-  });
-
-  test("track(callback) should track multiple callbacks.", async () => {
-    const [state] = reactive().state("count", 0).join();
-
-    const el1 = document.createElement("div");
-    const el2 = document.createElement("div");
-    const update1 = vi.fn(() => (el1.textContent = state.count));
-    const update2 = vi.fn(() => (el2.textContent = state.count));
-    track(update1);
-    track(update2);
-    expect(el1.outerHTML).toBe(`<div>0</div>`);
-    expect(el2.outerHTML).toBe(`<div>0</div>`);
-    expect(update1).toHaveBeenCalledTimes(1);
-    expect(update2).toHaveBeenCalledTimes(1);
-
-    state.count++;
-    await sleep(0);
-    expect(el1.outerHTML).toBe(`<div>1</div>`);
-    expect(el2.outerHTML).toBe(`<div>1</div>`);
-    expect(update1).toHaveBeenCalledTimes(2);
-    expect(update2).toHaveBeenCalledTimes(2);
-  });
-
-  test("track(callback) should track new deps caused by conditionally branches.", async () => {
-    const [state] = reactive().state("count", 0).state("name", "jack").join();
-
-    const span = document.createElement("span");
-    const update = vi.fn(() => {
-      if (state.count > 0) span.textContent = state.name;
-    });
-    track(update);
-    expect(span.outerHTML).toBe(`<span></span>`);
-    expect(update).toHaveBeenCalledTimes(1);
-
-    state.name = "jane";
-    await sleep(0);
-    expect(span.outerHTML).toBe(`<span></span>`);
-    expect(update).toHaveBeenCalledTimes(1); // Will not be called because name is not tracked.
-
-    state.count++;
-    await sleep(0);
-    expect(span.outerHTML).toBe(`<span>jane</span>`);
-    expect(update).toHaveBeenCalledTimes(2);
-
-    state.name = "jim";
-    await sleep(0);
-    expect(span.outerHTML).toBe(`<span>jim</span>`);
-    expect(update).toHaveBeenCalledTimes(3);
-  });
-
-  test("track(callback) should prevent circular dependencies", async () => {
-    const [state] = reactive().state("count", 0).state("checked", false).join();
-
-    const toggle = vi.fn(() => (state.checked = !state.checked));
-    const toggleTracked = () => track(toggle);
-
-    const increment = vi.fn(() => state.checked && state.count++);
-    track(increment);
-
-    const reset = vi.fn(() => (state.count = 0));
-    const resetTracked = () => track(reset);
-
-    expect(state.count).toBe(0);
-
-    toggleTracked();
-    await sleep(0);
-    expect(state.count).toBe(1);
-
-    resetTracked(); // Will not trigger increment because of circular dependencies.
-    await sleep(0);
-    expect(state.count).toBe(0);
-    expect(increment).toHaveBeenCalledTimes(2);
-  });
-
-  test("reactive() should remove deps without mounted DOMs when updating state.", async () => {
-    const rx = reactive().state("count", 0);
-    const [state] = rx.join();
-
-    const el = document.createElement("div");
-    document.body.appendChild(el);
-
-    const update = vi.fn(() => {
-      el.textContent = state.count;
-      return el;
-    });
-    track(update);
-    expect(rx.__states__.count.deps.size).toBe(1);
-
-    state.count = 1;
-    await sleep(0);
-    expect(rx.__states__.count.deps.size).toBe(1);
+    expect(el.textContent).toBe("5");
 
     el.remove();
-    state.count = 2;
-    await sleep(0);
-    expect(rx.__states__.count.deps.size).toBe(0);
   });
 
-  test("reactive() should not remove deps with non-DOMs when updating state.", async () => {
-    const rx = reactive().state("count", 0);
-    const [state] = rx.join();
+  test("track(fn) should keep updating when the effect returns a fragment.", async () => {
+    const d = reactive().state("count", 0).scope();
+    const host = document.createElement("div");
+    document.body.append(host);
 
-    const update = vi.fn(() => state.count);
-    track(update);
-    expect(rx.__states__.count.deps.size).toBe(1);
-
-    state.count = 1;
-    await sleep(0);
-    expect(rx.__states__.count.deps.size).toBe(1);
-  });
-
-  test("reactive() should remove effect with disconnected DOM after 1s when getting the state.", async () => {
-    const rx = reactive().state("count", 0);
-    const [state] = rx.join();
-
-    const el = document.createElement("div");
-    document.body.appendChild(el);
-
-    const update = vi.fn(() => {
-      el.textContent = state.count;
-      return el;
+    track(() => {
+      const fragment = document.createDocumentFragment();
+      fragment.append(document.createElement("p"), document.createElement("p"));
+      host.textContent = d.count;
+      return fragment; // A fragment is permanently disconnected.
     });
-    track(update);
-    expect(rx.__states__.count.deps.size).toBe(1);
 
-    el.remove();
-    expect(rx.__states__.count.deps.size).toBe(1);
+    d.count = 3;
+    await sleep(0);
+    expect(host.textContent).toBe("3");
 
-    state.count;
-    expect(rx.__states__.count.deps.size).toBe(1);
-    await sleep(1000);
-    expect(rx.__states__.count.deps.size).toBe(0);
+    host.remove();
+  });
+
+  test("track(fn) should report and stop rather than hang on mutually writing effects.", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const d = reactive().state("a", 0).state("b", 0).scope();
+    track(() => (d.b = d.a + 1));
+    track(() => (d.a = d.b + 1));
+
+    d.a = 1;
+    await sleep(0); // Settles instead of hanging.
+    expect(error).toHaveBeenCalledWith(expect.stringContaining("circular dependency"));
+
+    error.mockRestore();
+  });
+});
+
+describe("composition", () => {
+  // The documented pattern: a reusable reactive is a function returning the chain, so
+  // each call gets its own state and composes by plain interpolation.
+  function Counter({initial = 0} = {}) {
+    return reactive()
+      .state("count", initial)
+      .view((d) => html`<button ${{onclick: () => d.count++}}>${() => d.count}</button>`);
+  }
+
+  test("a reactive should interpolate into another template.", () => {
+    const node = html`<div>${Counter({initial: 5})}</div>`;
+    expect(node.querySelector("button").textContent).toBe("5");
+  });
+
+  test("two instances should hold independent state.", async () => {
+    const node = html`<div>${Counter({initial: 0})}${Counter({initial: 10})}</div>`;
+    const [first, second] = node.querySelectorAll("button");
+
+    first.click();
+    await sleep(0);
+    expect(first.textContent).toBe("1");
+    expect(second.textContent).toBe("10");
+  });
+
+  test("a stateless reactive should need no reactive().", () => {
+    const Toggle = ({label}) => html`<button>${label}</button>`;
+    expect(html`<div>${Toggle({label: "hi"})}</div>`.textContent).toBe("hi");
+  });
+
+  test("a child should track a parent's state through a prop getter.", async () => {
+    const Label = ({text}) => html`<span>${text}</span>`;
+
+    let scope;
+    const node = reactive()
+      .state("theme", "light")
+      .view((d) => ((scope = d), html`<div>${Label({text: () => d.theme})}</div>`));
+
+    expect(node.textContent).toBe("light");
+    scope.theme = "dark";
+    await sleep(0);
+    expect(node.textContent).toBe("dark");
+  });
+});
+
+describe("reactive().scope()", () => {
+  test("should return a usable scope with no DOM involved.", () => {
+    const d = reactive()
+      .state("count", 1)
+      .computed("double", (s) => s.count * 2)
+      .scope();
+    expect(d.count).toBe(1);
+    expect(d.double).toBe(2);
+  });
+
+  test("should be idempotent, returning the same scope.", () => {
+    const rx = reactive().state("count", 0);
+    expect(rx.scope()).toBe(rx.scope());
+  });
+
+  // Calling scope() twice used to run every effect again and make each cleanup run four
+  // times over two calls.
+  test("should run effects once however often it is called.", () => {
+    const effect = vi.fn();
+    const rx = reactive().state("count", 0).effect(effect);
+    rx.scope();
+    rx.scope();
+    rx.scope();
+    expect(effect).toHaveBeenCalledTimes(1);
+  });
+
+  test("should let view build on an existing scope without re-running effects.", () => {
+    const effect = vi.fn();
+    const rx = reactive().state("count", 0).effect(effect);
+    const d = rx.scope();
+    const node = rx.view((scope) => html`<b>${() => scope.count}</b>`);
+
+    expect(effect).toHaveBeenCalledTimes(1);
+    expect(node.textContent).toBe("0");
+    d.count = 5;
+    expect(node.textContent).toBe("0"); // Not flushed yet.
+  });
+
+  // A scope shared by several views is what scope() exists for.
+  test("should support a store shared by separate views.", async () => {
+    const store = reactive().state("theme", "light").scope();
+    const first = html`<i>${() => store.theme}</i>`;
+    const second = html`<u>${() => store.theme}</u>`;
+
+    expect(first.textContent).toBe("light");
+    expect(second.textContent).toBe("light");
+
+    store.theme = "dark";
+    await sleep(0);
+    expect(first.textContent).toBe("dark");
+    expect(second.textContent).toBe("dark");
+  });
+});
+
+describe("effect lifetime", () => {
+  // The computed used to be owned by whichever binding read it first. Read first inside a
+  // join clone, the next re-join disposed it for good and its value froze.
+  test("should keep a computed alive that was first read inside a join clone.", async () => {
+    const d = reactive()
+      .state("n", 1)
+      .state("items", [1])
+      .computed("double", (s) => s.n * 2)
+      .scope();
+    const node = html`<ul>
+      <li ${{data: () => d.items, textContent: () => d.double}}></li>
+    </ul>`;
+
+    expect(node.querySelector("li").textContent).toBe("2");
+    d.n = 505;
+    await sleep(0);
+    expect(node.querySelector("li").textContent).toBe("1010");
+  });
+
+  // A re-join clears the bindings of the clones it replaces. Those bindings could be
+  // pending in the same flush, and re-running them put them back in the dependency set.
+  test("should not resurrect clone bindings a re-join disposed in the same flush.", async () => {
+    const binding = vi.fn((v) => v);
+    const d = reactive().state("items", [1, 2, 3]).state("tick", 0).scope();
+    html`<ul>
+      <li ${{data: () => d.items, title: (v) => `${binding(v)}-${d.tick}`}}></li>
+    </ul>`;
+
+    expect(binding).toHaveBeenCalledTimes(3);
+
+    d.items = [1];
+    d.tick = 1;
+    await sleep(0);
+
+    // One clone survives, so one binding should answer the next change.
+    binding.mockClear();
+    d.tick = 2;
+    await sleep(0);
+    expect(binding).toHaveBeenCalledTimes(1);
+  });
+
+  test("should stop a binding in a branch a reactive child replaced.", async () => {
+    const binding = vi.fn((d) => d.tick);
+    const d = reactive().state("show", true).state("tick", 0).scope();
+    html`<div>${() => (d.show ? html`<i ${{title: () => binding(d)}}></i>` : null)}</div>`;
+
+    expect(binding).toHaveBeenCalledTimes(1);
+
+    d.show = false;
+    await sleep(0);
+
+    binding.mockClear();
+    d.tick = 1;
+    await sleep(0);
+    expect(binding).not.toHaveBeenCalled();
+  });
+
+  test("should dispose a binding created while re-rendering.", async () => {
+    const binding = vi.fn((d) => d.tick);
+    const rx = reactive().state("show", false).state("tick", 0);
+    const d = rx.scope();
+    const node = rx.view(() => html`<div>${() => (d.show ? html`<i ${{title: () => binding(d)}}></i>` : null)}</div>`);
+
+    document.body.append(node);
+    d.show = true;
+    await sleep(0);
+    expect(binding).toHaveBeenCalledTimes(1);
+
+    rx.dispose();
+    binding.mockClear();
+    d.tick = 1;
+    await sleep(0);
+    expect(binding).not.toHaveBeenCalled();
+  });
+
+  // A throwing effect used to abandon the rest of the batch, and left the pending set in
+  // place so update never queued another microtask and every later change was dropped.
+  test("should report a throwing effect and keep going.", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const d = reactive().state("n", 0).scope();
+
+    // Registered first, so it throws before the binding below is reached.
+    html`<i
+      >${() => {
+        if (d.n > 0) throw new Error("echox test: boom");
+        return d.n;
+      }}</i
+    >`;
+    const node = html`<b>${() => d.n}</b>`;
+
+    d.n = 1;
+    await sleep(0);
+    expect(error).toHaveBeenCalled();
+    expect(node.textContent).toBe("1"); // The rest of the batch still ran.
+
+    d.n = 2;
+    await sleep(0);
+    expect(node.textContent).toBe("2"); // And the scheduler is not wedged.
+
+    error.mockRestore();
+  });
+
+  // The dependencies are dropped before an effect runs and re-registered after, so a
+  // throw used to leave the binding out of every later update: reported once, then gone.
+  test("should keep a binding that threw once, and update it next time.", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const d = reactive().state("n", 0).scope();
+    const node = html`<i
+      >${() => {
+        if (d.n === 1) throw new Error("echox test: boom");
+        return d.n;
+      }}</i
+    >`;
+
+    d.n = 1;
+    await sleep(0);
+    expect(error).toHaveBeenCalled();
+
+    d.n = 2;
+    await sleep(0);
+    expect(node.textContent).toBe("2");
+
+    error.mockRestore();
+  });
+
+  test("should not make state an effect's dependency by reading it in a cleanup.", async () => {
+    const effect = vi.fn();
+    const d = reactive()
+      .state("a", 0)
+      .state("b", 0)
+      .effect((s) => {
+        effect(s.a);
+        return () => s.b;
+      })
+      .scope();
+
+    expect(effect).toHaveBeenCalledTimes(1);
+    d.b = 1;
+    await sleep(0);
+    expect(effect).toHaveBeenCalledTimes(1);
+
+    d.a = 1;
+    await sleep(0);
+    expect(effect).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("cleanup ownership", () => {
+  // Lifetime is explicit: a view removed from the document keeps running, and dispose is
+  // what stops it. One dispose reaches every view the builder made.
+  test("should keep a removed view running until it is disposed.", async () => {
+    const effect = vi.fn((d) => d.n);
+    const rx = reactive().state("n", 0).effect(effect);
+    const d = rx.scope();
+    const node = rx.view(() => html`<b>${() => d.n}</b>`);
+
+    document.body.append(node);
+    node.remove();
+    await sleep(0);
+
+    d.n = 1;
+    await sleep(0);
+    expect(effect).toHaveBeenCalledTimes(2);
+    expect(node.textContent).toBe("1");
+
+    rx.dispose();
+    d.n = 2;
+    await sleep(0);
+    expect(effect).toHaveBeenCalledTimes(2);
+    expect(node.textContent).toBe("1");
+  });
+
+  test("should dispose every view the builder made.", async () => {
+    const rx = reactive().state("n", 0);
+    const d = rx.scope();
+    const first = rx.view(() => html`<i>${() => d.n}</i>`);
+    const second = rx.view(() => html`<u>${() => d.n}</u>`);
+
+    d.n = 1;
+    await sleep(0);
+    expect(first.textContent).toBe("1");
+    expect(second.textContent).toBe("1");
+
+    rx.dispose();
+    d.n = 2;
+    await sleep(0);
+    expect(first.textContent).toBe("1");
+    expect(second.textContent).toBe("1");
+  });
+
+  // Cleanups used to be held on the builder, so clearing an owner stopped a nested
+  // component's effects without ever running their cleanups.
+  test("should run a nested component's cleanups when its parent is disposed.", () => {
+    const cleanup = vi.fn();
+    const Child = () =>
+      reactive()
+        .state("n", 0)
+        .effect(() => cleanup)
+        .view((d) => html`<b>${() => d.n}</b>`);
+
+    const parent = reactive().state("x", 0);
+    parent.view(() => html`<div>${Child()}</div>`);
+
+    expect(cleanup).not.toHaveBeenCalled();
+    parent.dispose();
+    expect(cleanup).toHaveBeenCalledTimes(1);
+  });
+
+  // A re-join discards every clone, so each row's component is torn down. Whether the
+  // list is in the document used to decide whether the cleanups ran at all.
+  test.each([
+    ["mounted", true],
+    ["detached", false],
+  ])("should run a row component's cleanups when a %s list shrinks.", async (_, mount) => {
+    const cleanup = vi.fn();
+    const Row = () =>
+      reactive()
+        .state("n", 0)
+        .effect(() => cleanup)
+        .view((d) => html`<b>${() => d.n}</b>`);
+
+    const d = reactive().state("items", [1, 2, 3]).scope();
+    const list = html`<ul>
+      <li ${{data: () => d.items}}>${() => Row()}</li>
+    </ul>`;
+    if (mount) document.body.append(list);
+
+    expect(cleanup).not.toHaveBeenCalled();
+
+    d.items = [1];
+    await sleep(0);
+    expect(cleanup).toHaveBeenCalledTimes(3);
+
+    if (mount) list.remove();
+  });
+
+  // Called before the define, the previous cleanup was left in place when the define threw,
+  // so the next pass ran the same teardown a second time.
+  test("a cleanup should run once per run even when the effect throws.", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const cleanup = vi.fn();
+    const d = reactive()
+      .state("n", 0)
+      .effect((s) => {
+        if (s.n === 1) throw new Error("boom");
+        return cleanup;
+      })
+      .scope();
+
+    d.n = 1;
+    await sleep(0);
+    expect(cleanup).toHaveBeenCalledTimes(1);
+
+    d.n = 2;
+    await sleep(0);
+    expect(cleanup).toHaveBeenCalledTimes(1);
+    error.mockRestore();
+  });
+
+  // The loop that runs the effects was unguarded, and the scope is already cached by the
+  // time it runs, so one effect throwing aborted every effect after it for good: a retry
+  // found the scope built and did nothing.
+  test("an effect that throws on its first run should not abort the ones after it.", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const later = vi.fn();
+    const cleanup = vi.fn();
+    const rx = reactive()
+      .state("n", 0)
+      .effect(() => {
+        throw new Error("boom");
+      })
+      .effect((d) => (later(d.n), cleanup));
+
+    const d = rx.scope();
+    expect(later).toHaveBeenCalledTimes(1);
+    expect(error).toHaveBeenCalledTimes(1);
+
+    // Registered, so it is still reactive and still has a cleanup to run.
+    d.n = 1;
+    await sleep(0);
+    expect(later).toHaveBeenCalledTimes(2);
+
+    // Its cleanup ran before that re-run, and runs once more on dispose.
+    expect(cleanup).toHaveBeenCalledTimes(1);
+    rx.dispose();
+    expect(cleanup).toHaveBeenCalledTimes(2);
+    error.mockRestore();
+  });
+
+  // The owner was claimed after the run rather than in its finally, so an effect that
+  // threw on its first run kept its dependencies and re-ran but belonged to nobody: an
+  // effect dispose could not reach, whose retry then fixed its owner as null for good.
+  test("an effect whose first run throws should still be disposable.", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const effect = vi.fn((d) => {
+      if (d.n === 0) throw new Error("boom");
+    });
+    const rx = reactive().state("n", 0).effect(effect);
+    const d = rx.scope();
+
+    expect(effect).toHaveBeenCalledTimes(1);
+
+    rx.dispose();
+    d.n = 1;
+    await sleep(0);
+    expect(effect).toHaveBeenCalledTimes(1);
+    error.mockRestore();
+  });
+});
+
+describe("reactive().dispose()", () => {
+  test("should reject reuse of a disposed builder.", () => {
+    const rx = reactive().state("n", 0);
+    rx.scope();
+    rx.dispose();
+
+    expect(() => rx.scope()).toThrow(/has been disposed/);
+    expect(() => rx.view(() => html`<b />`)).toThrow(/has been disposed/);
+  });
+
+  test("should run effect cleanups exactly once.", () => {
+    const cleanup = vi.fn();
+    const rx = reactive()
+      .state("n", 0)
+      .effect(() => cleanup);
+    rx.scope();
+
+    expect(cleanup).toHaveBeenCalledTimes(0);
+    rx.dispose();
+    rx.dispose();
+    expect(cleanup).toHaveBeenCalledTimes(1);
+  });
+
+  test("should stop effects from firing afterwards.", async () => {
+    const effect = vi.fn((s) => s.n);
+    const rx = reactive().state("n", 0).effect(effect);
+    const d = rx.scope();
+
+    d.n = 1;
+    await sleep(0);
+    expect(effect).toHaveBeenCalledTimes(2);
+
+    rx.dispose();
+    d.n = 2;
+    await sleep(0);
+    expect(effect).toHaveBeenCalledTimes(2);
+  });
+
+  test("should stop bindings rendered by view.", async () => {
+    const rx = reactive().state("n", 0);
+    const node = rx.view((d) => html`<b>${() => d.n}</b>`);
+    const d = rx.scope();
+
+    d.n = 1;
+    await sleep(0);
+    expect(node.textContent).toBe("1");
+
+    rx.dispose();
+    d.n = 2;
+    await sleep(0);
+    expect(node.textContent).toBe("1");
+  });
+
+  // Disposing cleared the owner but left it linked, so a parent that outlives the
+  // children it creates collected a spent owner node for each one.
+  test("should leave nothing of a disposed component on the component that made it.", () => {
+    const parent = reactive().state("n", 0);
+    const cleanup = vi.fn();
+
+    parent.view((d) => {
+      for (let i = 0; i < 5; i++) {
+        const child = reactive()
+          .state("m", i)
+          .effect((c) => (c.m, cleanup));
+        child.scope();
+        child.dispose();
+      }
+      return html`<div>${() => d.n}</div>`;
+    });
+
+    expect(cleanup).toHaveBeenCalledTimes(5);
+    // Only the view's own binding region is left.
+    expect(parent._owner.children).toHaveLength(1);
+  });
+
+  // Detaching a sibling splices the list the teardown is walking, so whatever had shifted
+  // into the gap was skipped: never torn down, and still tracked.
+  test("should dispose every child when one cleanup disposes another.", () => {
+    const ran = [];
+    const parent = reactive().state("n", 0);
+    const kids = [];
+
+    parent.view((d) => {
+      for (const name of ["a", "b", "c", "d"]) {
+        const kid = reactive()
+          .state("m", 1)
+          .effect((s) => {
+            s.m;
+            return () => {
+              ran.push(name);
+              if (name === "c") kids[0].dispose(); // A sibling already torn down.
+            };
+          });
+        kid.scope();
+        kids.push(kid);
+      }
+      return html`<div>${() => d.n}</div>`;
+    });
+
+    parent.dispose();
+    expect(ran.sort()).toEqual(["a", "b", "c", "d"]);
+    for (const kid of kids) expect(kid._owner.effects).toHaveLength(0);
+  });
+
+  // Detaching must not cost a child the teardown it gets from its parent.
+  test("should still dispose a child the parent outlives it by.", () => {
+    const cleanup = vi.fn();
+    const parent = reactive().state("n", 0);
+
+    parent.view((d) => {
+      reactive()
+        .state("m", 1)
+        .effect((c) => (c.m, cleanup))
+        .scope();
+      return html`<div>${() => d.n}</div>`;
+    });
+
+    expect(cleanup).not.toHaveBeenCalled();
+    parent.dispose();
+    expect(cleanup).toHaveBeenCalledTimes(1);
+  });
+
+  // The definitions are read once, so one added afterwards was never seen: the state
+  // became a plain property of the scope and the effect never ran.
+  test("should reject a declaration added after the scope is built.", () => {
+    const rx = reactive().state("a", 1);
+    rx.scope();
+
+    expect(() => rx.state("b", 2)).toThrow(/already materialized/);
+    expect(() => rx.computed("c", () => 3)).toThrow(/already materialized/);
+    expect(() => rx.effect(() => {})).toThrow(/already materialized/);
+
+    // Disposing is reported as disposing, which is the more useful of the two.
+    rx.dispose();
+    expect(() => rx.state("b", 2)).toThrow(/has been disposed/);
+  });
+
+  test("should leave dispose usable as a state name.", () => {
+    const d = reactive().state("dispose", 1).state("scope", 2).state("view", 3).scope();
+    expect(d.dispose).toBe(1);
+    expect(d.scope).toBe(2);
+    expect(d.view).toBe(3);
   });
 });

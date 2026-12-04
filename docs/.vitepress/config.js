@@ -9,7 +9,7 @@ export default defineConfig({
   appearance: false,
   themeConfig: {
     // https://vitepress.dev/reference/default-theme-config
-    socialLinks: [{icon: "github", link: "https://github.com/blinkblinkhq/echox"}],
+    socialLinks: [{icon: "github", link: "https://github.com/charming-art/echox"}],
     footer: {
       message: "Released under the MIT License.",
       copyright: `Copyright © 2024-${new Date().getUTCFullYear()} Bairui SU`,

@@ -8,91 +8,301 @@ layout: doc
 
 It works out of the box without the need for compilation or transpilation while still providing the following benefits:
 
-- Fine-grained interactivity
-- Readable template
-- Fully TypeScript support
+- Fine-grained reactivity
+- Readable templates
+- Native DOM, no virtual DOM
 
-The philosophy for EchoX is **UI = f(DOM, Reactive)**, and [APIs](#api-index) are designed based on this.
+The philosophy for EchoX is **UI = f(reactive, template)**, and [APIs](#api-index) are designed around it: [reactive](#reactive) declares reactive state, and [html](#html) / [svg](#svg) turn markup into real DOM nodes.
 
 ```js
-import {html, reactive} from "echox";
+import {reactive, html} from "echox";
 
-const [state] = reactive()
-  .state("value", 0)
-  .computed("double", (d) => d.value * 2)
-  .effect((d) => console.log(d.value, d.double))
-  .join();
+function Counter({initial = 0} = {}) {
+  return reactive()
+    .state("count", initial)
+    .computed("double", (d) => d.count * 2)
+    .effect((d) => console.log(d.count, d.double))
+    .view(
+      (d) =>
+        html`<div>
+          <button ${{onclick: () => d.count++}}>👍</button>
+          <button ${{onclick: () => d.count--}}>👎</button>
+          <span>${() => d.count} doubled is ${() => d.double}</span>
+        </div>`,
+    );
+}
 
-const counter = html.div([
-  html.button({onclick: () => state.value++}, ["👍"]),
-  html.button({onclick: () => state.value--}, ["👎"]),
-  html.span([() => state.double]),
-]);
-
-document.body.appendChild(counter);
+document.body.append(Counter({initial: 3}));
 ```
 
-## Functional UI Construction
+## One Shape for Every Component
 
-EchoX provides a declarative way to building user interfaces with pure function calls, without compilation like JSX (used in React), and with full TypeScript support over string-based templates, portable and readable (used in Vue and Alpine).
-
-A _html_ proxy object exported to build nested UI.For example, let's create a counter:
+A component is `reactive()`, any number of `state`, `computed` and `effect` declarations, and a terminating `view` that returns the DOM. Every callback in that chain receives the reactive scope as its first argument, conventionally named `d`, so the chain reads uniformly.
 
 ```js
-html.div([
-  html.button({style: "background: blue"}, ["👍"]),
-  html.button({style: "background: red"}, ["👎"]),
-  html.span([0]),
-]);
+reactive()
+  .state("count", 0)
+  .computed("double", (d) => d.count * 2)
+  .effect((d) => console.log(d.count))
+  .view((d) => html`<span>${() => d.double}</span>`);
 ```
 
-Please refer to [EchoX DOM](#html) for more information.
-
-## Native DOM Manipulation
-
-Operates directly on the native DOM instead of relying on a virtual DOM, achieving higher performance and lower memory overhead while maintaining simplicity.
-
-The _html_ proxy object **create native DOM directly**. This is the _DOM_ in the philosophy. For example, to create a hello world message:
+`view` returns a native DOM node, so it can be appended anywhere — and interpolated straight into another template. Wrap the chain in a function to get a reusable component whose instances each hold their own state:
 
 ```js
-// The dom variable is a native DOM, not a virtual dom!!!
-const dom = html.span({style: "font-size: 10"}, ["hello World"]);
+function Counter({initial = 0} = {}) {
+  return reactive()
+    .state("count", initial)
+    .view((d) => html`<button ${{onclick: () => d.count++}}>${() => d.count}</button>`);
+}
 
-// So you can directly append dom to the DOM tree!
-container.appendChild(dom);
+html`<div>${Counter({initial: 0})} ${Counter({initial: 10})}</div>`;
+```
+
+Props are ordinary function arguments, and a reactive prop is just a getter — so a piece of UI with no state of its own needs no `reactive()` at all:
+
+```js
+function Toggle({label, onToggle}) {
+  return html`<button ${{onclick: onToggle}}>${label}</button>`;
+}
+
+// The child tracks the parent's state through the getter it was handed.
+Toggle({label: () => d.theme, onToggle: () => (d.theme = "dark")});
 ```
 
 ## Granular State Observation
 
-Apply fine-grained state observation, allowing independently update, minimizing unnecessary DOM updates and improves performance compared to virtual DOM-based frameworks. (Similar to [SolidJS](https://www.solidjs.com/))
+State is observed per binding, so an update touches only the bindings that read the state that changed, never a whole subtree. (Similar to [SolidJS](https://www.solidjs.com/).)
 
-EchoX exports one method _reactive_ for reactivity. For example, let's make the counter interactive:
+**Any function in a template is a reactive binding.** It is re-run when state it read changes. A function that reads no state collects no dependencies and simply runs once, which is why the same rule covers both reactive bindings and plain data callbacks.
 
 ```js
-const [scope] = reactive()
-  .state("value", 0)
-  .computed("double", (d) => d.value * 2)
-  .effect((d) => console.log(d.value, d.double))
-  .join();
-
-const dom = html.div([
-  html.button({onclick: () => scope.value++}, ["👍"]),
-  html.button({onclick: () => scope.value--}, ["👎"]),
-  html.span([() => scope.double]),
-]);
+html`<div ${{class: () => d.theme}}>
+  <!-- reactive attribute -->
+  Count: ${() => d.count}
+  <!-- reactive text, anywhere in a text node -->
+  ${() => (d.show ? html`<p>visible</p>` : null)}
+  <!-- reactive children -->
+</div>`;
 ```
 
-_EchoX.reactive_ returns a reactive scope that holds the states you defined. You bind them in DOM by using functions for attributes, styles, or children so reads track dependencies. This is the _reactive_ in the philosophy.
+## Data-Driven Templates
 
-Please refer to [EchoX Reactive](#reactive) for more information.
+EchoX has data-driven tagged template literals for HTML and SVG, so data, markup and mapping stay clearly connected in one place.
+
+```js
+const chart = svg`<svg ${{width: 200, height: 100}}>
+  <circle ${{
+    data: circles,
+    cx: (d) => d.x,
+    cy: (d) => d.y,
+    r: (d) => d.r,
+  }} />
+</svg>`;
+```
+
+The style is inspired by [D3.js](https://d3js.org/). D3 excels at dynamic, data-driven DOM updates with a rich API; these templates aim at the same mapping with a lighter syntax, and add reactivity on top.
+
+### Creating Elements
+
+There are two tagged template literals for creating HTML and SVG elements: `html` and `svg`.
+
+```js
+html`<h1>Hello, EchoX!</h1>`;
+```
+
+If multiple top-level nodes are given, the nodes are implicitly wrapped in a [document fragment](https://developer.mozilla.org/en-US/docs/Web/API/DocumentFragment).
+
+```js
+html`
+  <h1>Hello A</h1>
+  <h1>Hello B</h1>
+  <h1>Hello C</h1>
+`;
+```
+
+Markup is parsed with a [template element](https://developer.mozilla.org/en-US/docs/Web/HTML/Element/template), so fragments that an HTML parser would otherwise relocate — a bare `<tr>`, `<td>` or `<option>` — are preserved:
+
+```js
+html`<tr>
+  <td>1</td>
+</tr>`; // a <tr> element, not a stray text node
+```
+
+### Setting Attributes
+
+You can set attributes (or styles, event listeners) by interpolating an object in place of attributes.
+
+```js
+html`<h1 ${{id: "title", className: "heading1"}}></h1>`;
+```
+
+An interpolation must stand in for a whole attribute object; interpolating a single attribute's value throws, so the mistake is reported rather than rendered.
+
+```js
+html`<h1 class="${name}"></h1>`; // throws
+html`<h1 ${{class: name}}></h1>`; // do this
+```
+
+Anything else in that position that is not an attribute object throws too, so the mistake is never silently dropped. A falsy interpolation is allowed and adds nothing, which makes a conditional group of attributes read naturally:
+
+```js
+html`<h1 ${{id: "title"}} ${active && {class: "active"}}></h1>`;
+```
+
+`null`, `undefined` and `false` unset an individual attribute, the same three values that skip a child. A callback that returns nothing therefore leaves the attribute off rather than writing the word `undefined`, and `on && "active"` leaves no class:
+
+```js
+html`<div ${{class: () => on && "active"}}></div>`;
+```
+
+Kebab-case attributes are typically specified in snake_case:
+
+```js
+html`<button ${{aria_label: "Close", aria_expanded: "false"}}></button>`;
+```
+
+But you can also specify them in kebab-case if you prefer:
+
+```js
+html`<button ${{"aria-label": "Close", "aria-expanded": "false"}}></button>`;
+```
+
+Styles are typically specified with the prefix "style\_" or "style\-":
+
+```js
+html`<div
+  ${{
+    style_background: "steelblue",
+    style_width: "100px",
+  }}
+></div>`;
+```
+
+If an attribute starts with "on", it is treated as an event listener. Listeners receive _(event, node, d, i, data)_, where the last three are `undefined` outside a data join. Listeners are not reactive; re-running one would only re-register it.
+
+```js
+html`<button ${{onclick: () => alert("Hello, EchoX!")}}>Click me!</button>`;
+```
+
+If the value is a function, it is evaluated with _(d, i, data, node)_ — the current datum, its index, the whole data array and the current node — and the result is used to set the attribute. Outside a data join the first three are `undefined`:
+
+```js
+html`<div ${{id: (d, i, data, node) => node.tagName}}></div>`;
+```
+
+### Appending Nodes
+
+If an interpolated value is a node, it is inserted at that location.
+
+```js
+html`<div>${svg`<svg></svg>`}</div>`;
+```
+
+You can interpolate multiple nodes at once by using an array:
+
+```js
+html`<ul>
+  ${[html`<li>Item 1</li>`, html`<li>Item 2</li>`]}
+</ul>`;
+```
+
+`null`, `undefined` and `false` are skipped, and nested arrays are flattened. **`0` is kept** and rendered as text. Any other value is coerced to a string.
+
+```js
+html`<ul>
+  ${[[null, false], [html`<li>Item 1</li>`]]}
+</ul>`;
+```
+
+Interpolations work anywhere in a text node, including several in one:
+
+```js
+html`<p>${a} and ${b}</p>`;
+html`<span>Count: ${count} items</span>`;
+```
+
+### Binding Data
+
+If a `data` attribute is specified, the data is mapped to a list of nodes and appended to the parent node. For other attributes, a constant gives every node the same value; a function is evaluated per node with _(d, i, data, node)_.
+
+```js
+const items = ["red", "green", "blue"];
+
+svg`<svg>
+  <circle ${{
+    data: items,
+    r: 10, // constant value
+    fill: (d) => d, // function value
+    cx: (d, i) => i * 100,
+    cy: 50,
+  }} />
+</svg>`;
+```
+
+This is equivalent to the following, but with a more concise structure:
+
+```js
+svg`<svg>${items.map((d, i) => svg`<circle ${{r: 10, fill: d, cx: i * 100, cy: 50}} />`)}</svg>`;
+```
+
+A child node can access its ancestor's data through function attributes.
+
+```js
+svg`<svg>
+  <g ${{data: items, transform: (d, i) => `translate(0, ${i * 100})`}}>
+    <circle ${{r: 10, fill: (d) => d}} />
+  </g>
+</svg>`;
+```
+
+A child can also be a function, evaluated for each node with the same parameters.
+
+```js
+svg`<svg>
+  <g ${{data: items}}>${(d, i) => svg`<circle ${{r: 10, fill: d}} />`}</g>
+</svg>`;
+```
+
+If the child's `data` is itself a function, it is evaluated per parent node, which is useful for nested data such as a table.
+
+```js
+const table = [
+  [11975, 5871, 8916],
+  [1951, 10048, 2060],
+];
+
+html`<table>
+  <tbody>
+    <tr ${{data: table}}>
+      <td ${{data: (d) => d, textContent: (d) => d}} />
+    </tr>
+  </tbody>
+</table>`;
+```
+
+When `data` is a **function**, the join becomes reactive: changing the state it reads rebuilds the nodes.
+
+```js
+reactive()
+  .state("items", ["a", "b"])
+  .view(
+    (d) =>
+      html`<ul>
+        <li ${{data: () => d.items, textContent: (v) => v}} />
+      </ul>`,
+  );
+```
+
+A callback that takes the datum can read reactive state too, so each datum updates independently:
+
+```js
+svg`<circle ${{data: () => d.points, r: (p) => p.r * d.scale}} />`;
+```
 
 ## Getting Started
 
-There are several way to using EchoX.
-
-### Installing from Package Manager
-
-EchoX is typically installed via a package manager such as Yarn or NPM.
+### Installing from a Package Manager
 
 ::: code-group
 
@@ -108,89 +318,63 @@ $ pnpm add -S echox
 $ yarn add -S echox
 ```
 
-```sh [bun]
-$ bun add -S echox
-```
-
 :::
-
-EchoX can then imported as a namespace:
 
 ```js
 import {html} from "echox";
 
-const dom = html.div(["hello world"]);
-
-document.body.append(dom);
+document.body.append(html`<span>hello world</span>`);
 ```
 
-### Imported as an ES module
-
-In vanilla html, EchoX can be imported as an ES module, say from jsDelivr:
+### Imported as an ES Module
 
 ```html
 <script type="module">
   import {html} from "https://cdn.jsdelivr.net/npm/echox/+esm";
 
-  const dom = html.div(["hello world"]);
-
-  document.body.append(dom);
+  document.body.append(html`<span>hello world</span>`);
 </script>
 ```
 
 ### UMD Bundle
 
-EchoX is also available as a UMD bundle for legacy browsers.
-
 ```html
 <script src="https://cdn.jsdelivr.net/npm/echox"></script>
 <script>
-  const dom = ex.html.div(["hello world"]);
-
-  document.body.append(dom);
+  document.body.append(ex.html`<span>hello world</span>`);
 </script>
 ```
 
 ## API Index
 
-- [_ex_.**html**](#html) - create a html DOM with the specified attributes and child nodes.
-- [_ex_.**reactive**](#reactive) - create a reactive scope, where store the declared states.
+- [_ex_.**reactive**](#reactive) - declare reactive state and render a view.
 - [_reactive_.**state**](#reactive-state) - declare a state.
 - [_reactive_.**computed**](#reactive-computed) - derive a computed state.
-- [_reactive_.**effect**](#reactive-effect) - observe a effect.
-- [_reactive_.**join**](#reactive-join) - get the states from the reactive scope.
-
-## **html.[tagName](_[attributes,] children_)** {#html}
-
-`html` is a proxy: each property is a tag factory (for example `html.div`, `html.span`). Calling `html(tagNamespace)` returns another proxy that creates elements in that namespace—useful for SVG:
-
-```js
-const svg = html("http://www.w3.org/2000/svg");
-svg.circle({cx: 50, cy: 50, r: 40});
-```
-
-For a given tag, the signature is **`tagName(attributes?, children?)`**. If the first argument is a plain object, it is treated as **attributes** and the second argument is **children**; otherwise the first argument is **children** and attributes default to `{}`.
-
-- **Children** are flattened (nested arrays are supported). Values that are not mountable are skipped (`null`, `undefined`, `false`); **`0` is kept** and rendered as text. Primitives become text nodes; existing DOM nodes are inserted as-is. A **function** child is reactive: it is re-run when tracked state changes, and its return value (nodes, text, arrays, or `null`) replaces that fragment.
-
-- **Attributes** map to DOM properties or attributes. Values may be static or **functions** that read reactive state; those update when dependencies change. A **`style`** object sets inline styles; each style field may also be a function. Keys starting with **`on`** are registered as event listeners (`onclick`, …).
-
-```js
-html.p(["Hello", html.em(["EchoX"])]);
-```
+- [_reactive_.**effect**](#reactive-effect) - observe an effect.
+- [_reactive_.**scope**](#reactive-scope) - materialize the scope and return it.
+- [_reactive_.**view**](#reactive-view) - render the DOM and return it.
+- [_reactive_.**dispose**](#reactive-dispose) - stop the effects and run their cleanups.
+- [_ex_.**html**](#html) - create HTML elements from a data-driven tagged template.
+- [_ex_.**svg**](#svg) - create SVG elements from a data-driven tagged template.
+- [_ex_.**track**](#track) - run a function and re-run it when state it read changes.
 
 ## **reactive()** {#reactive}
 
-Returns a **builder** (`Reactive`) used to declare state and effects. Chain **`.state`**, **`.computed`**, and **`.effect`**, then call **`.join()`** to materialize a live **scope** object. Definition order between `state` and `computed` does not matter.
+Returns a builder used to declare state and effects. Chain **`state`**, **`computed`** and **`effect`** in any order, then end with **`view`** to render the DOM, or with **`scope`** for the scope alone. The builder collects definitions; nothing is materialized until one of those runs.
 
 ```js
-const rx = reactive();
-rx.state("n", 0).computed("double", (s) => s.n * 2);
+reactive()
+  .state("n", 0)
+  .computed("double", (d) => d.n * 2);
 ```
+
+Because the builder and the scope are separate objects, method names are not reserved — `state`, `effect` and `view` are all usable as state names.
+
+The definitions are read once, when the scope is materialized, so declaring after that throws: a state added later would be a plain property of the scope rather than a reactive one, and an effect added later would never run.
 
 ## _reactive_.**state(_key, value_)** {#reactive-state}
 
-Registers a **state** named `key` with initial `value`. After `join()`, the scope exposes `key` as a readable and assignable property; assignments schedule updates to any `computed`, `html` bindings, and `effect`s that depend on that state.
+Declares a **state** named `key` with initial `value`. Inside `view`, `computed` and `effect`, the scope exposes `key` as a readable and assignable property; assigning to it schedules an update of every binding, computed and effect that read it. Updates are batched, so several writes in one turn produce one update.
 
 ```js
 reactive().state("count", 0).state("label", "go");
@@ -198,38 +382,132 @@ reactive().state("count", 0).state("label", "go");
 
 ## _reactive_.**computed(_key, define_)** {#reactive-computed}
 
-Registers a **derived** state under `key`. `define` is a function `(scope) => value` that reads other fields on `scope`. Computed values are recomputed when their dependencies change (lazily on read, with updates batched so a dependency change does not run the same computed more than once per flush).
+Declares a **derived** state under `key`. `define` is `(scope) => value` and may read other fields on the scope. Computed values resolve on first read and recompute when their dependencies change, so declaration order does not matter.
 
 ```js
 reactive()
   .state("x", 2)
-  .computed("area", (s) => s.x * s.x);
+  .computed("area", (d) => d.x * d.x);
 ```
 
 ## _reactive_.**effect(_effect_)** {#reactive-effect}
 
-Registers a side effect. Effects run **after `join()`**, and again when any state read inside the effect changes. If `effect(scope)` **returns a function**, that function is treated as a **cleanup** and is called when the dispose function from `join()` runs (see below). Non-function return values are ignored.
+Registers a side effect. Effects run once when `scope` or `view` is called — after every definition is registered — and again whenever state they read changes. If `effect(scope)` **returns a function**, it is treated as a cleanup: it runs before the effect re-runs, and once more when the view is disposed.
 
 ```js
 reactive()
   .state("n", 0)
-  .effect((s) => {
-    console.log("n =", s.n);
-    return () => console.log("cleanup");
+  .effect((d) => {
+    const id = setInterval(() => console.log(d.n), 1000);
+    return () => clearInterval(id);
   });
 ```
 
-## _reactive_.**join()** {#reactive-join}
-
-Builds the reactive **scope** from the declared `state` and `computed` entries, runs all **effects** once, and returns a tuple **`[scope, dispose]`**.
-
-- **`scope`**: proxy whose properties correspond to state and computed keys.
-
-- **`dispose`**: call with no arguments to run every cleanup function returned from an **effect** (useful for tearing down subscriptions or manual DOM work).
+An effect may write state it also reads, which is how a value is normalized as it changes. Its own write re-runs it, so the write has to settle — write the same value the second time, and the effect stops there:
 
 ```js
-const [scope, dispose] = reactive().state("n", 0).effect((s) => s.n).join();
-
-scope.n = 1;
-dispose();
+reactive()
+  .state("page", 1)
+  .state("pages", 10)
+  .effect((d) => (d.page = Math.min(Math.max(d.page, 1), d.pages)));
 ```
+
+One that never settles, such as `d.n++`, is a circular dependency: updates are abandoned after a thousand passes and the reason is logged.
+
+## _reactive_.**scope()** {#reactive-scope}
+
+Materializes the scope, runs the effects and returns the scope. Use it for state that is not tied to one view — a store several views read, or state driven from outside a template.
+
+```js
+const store = reactive().state("theme", "light").scope();
+
+html`<span>${() => store.theme}</span>`;
+html`<button ${{onclick: () => (store.theme = "dark")}}>dark</button>`;
+```
+
+`scope` is idempotent, and `view` calls it internally, so calling both is safe: the scope is created and the effects run exactly once.
+
+```js
+const rx = reactive().state("n", 0);
+const d = rx.scope();
+const node = rx.view(() => html`<span>${() => d.n}</span>`);
+```
+
+Nothing is mounted, so nothing disposes a scope made this way on its own — call [dispose](#reactive-dispose) when you are done with it.
+
+## _reactive_.**view(_render_)** {#reactive-view}
+
+Calls [scope](#reactive-scope), then `render(scope)`, and returns the node it produced.
+
+The node is rendered under the builder's owner, which is what ties its bindings to the builder: [dispose](#reactive-dispose) stops them. **Removing the node from the document does not**, because echox hands you real nodes and does not own the page, so it cannot know whether a node is gone for good or on its way somewhere else. Lifetime is yours to end.
+
+```js
+const rx = reactive().state("n", 0);
+const node = rx.view((d) => html`<button ${{onclick: () => d.n++}}>${() => d.n}</button>`);
+
+document.body.append(node);
+
+node.remove();
+rx.dispose(); // bindings stop, effect cleanups run
+```
+
+You rarely need this. A component that lives as long as the page needs no teardown at all, and **a component created inside another's render is disposed with its parent**, because its owner nests under that parent's. One `dispose` at the point where you appended covers everything below it:
+
+```js
+const app = reactive().state("route", "home");
+document.body.append(app.view(() => html`<main>${Counter()} ${Todo()}</main>`));
+
+app.dispose(); // reaches Counter and Todo as well
+```
+
+The same nesting is why nothing leaks inside a [data join](#binding-data): a join disposes the bindings and components of the rows it replaces each time its data changes.
+
+## _reactive_.**dispose()** {#reactive-dispose}
+
+Stops every binding and effect under the builder and runs the effect cleanups. It reaches everything created inside its views, nested components included, since each nests under the builder's owner.
+
+Disposing is final: `scope` and `view` throw afterwards, rather than handing back a scope whose effects are quietly dead.
+
+```js
+const rx = reactive()
+  .state("n", 0)
+  .effect((d) => {
+    const id = setInterval(() => d.n++, 1000);
+    return () => clearInterval(id);
+  });
+
+rx.scope();
+rx.dispose(); // the interval is cleared
+```
+
+`dispose` lives on the builder rather than the scope, so `dispose` stays usable as a state name.
+
+## **html**\`\<markup\>\` {#html}
+
+Renders the specified markup as HTML and returns the node, or a document fragment if there are several top-level nodes. See [Creating Elements](#creating-elements).
+
+```js
+const h1 = html`<h1>Hello, EchoX!</h1>`;
+```
+
+## **svg**\`\<markup\>\` {#svg}
+
+Renders the specified markup as SVG and returns the node, or a document fragment if there are several top-level nodes.
+
+```js
+const chart = svg`<svg ${{width: 100, height: 100}}></svg>`;
+```
+
+## **track(_effect_)** {#track}
+
+Runs `effect` immediately and re-runs it whenever state it read changes. Templates use this for every function binding, which is why any function in a template is reactive. It is exported for reactive work whose result is not a DOM attribute or child — a document title, storage, a canvas, another library.
+
+```js
+const node = reactive()
+  .state("count", 0)
+  .view((d) => (track(() => (document.title = `Count: ${d.count}`)), html`<span />`));
+```
+
+Give each call a function of its own. An effect's dependencies and its owner are kept on the function itself, so tracking one function twice would make a single effect that only the first owner could dispose; `track` throws rather than let that pass.
+
+[effect](#reactive-effect) is `track` with a lifetime: it belongs to the chain that declared it, so it is disposed with the view and may return a cleanup. A `track` call inside `view` or `scope` — as above — is owned the same way. One made outside either belongs to nobody, and keeps running for as long as the state it read exists, so prefer `effect` wherever there is a chain to put it on.
