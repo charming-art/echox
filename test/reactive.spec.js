@@ -302,21 +302,29 @@ describe("reactive", () => {
   });
 
   // Computed state runs ahead of the effects that read it, so a computed that never
-  // settles would hold them back forever. The cap still catches it, and the effects that
-  // waited on it keep the last value they saw rather than running on a moving one.
+  // settles holds them back. The cap catches it, and the effects it held back run once on
+  // whatever it left behind rather than never.
   test("reactive() should report a computed whose value never settles.", async () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     const effect = vi.fn();
+    const unrelated = vi.fn();
     const d = reactive()
       .state("count", 0)
+      .state("other", 0)
       .computed("spin", (d) => (d.spin ?? d.count) + 1)
       .effect((d) => effect(d.spin))
+      // Reads nothing the runaway touches, so its own update has to arrive regardless.
+      // Held back for a computed that never settled, it was dropped with the queue: the
+      // write to other never reached it at all.
+      .effect((d) => unrelated(d.other))
       .scope();
 
     d.count = 1;
+    d.other = 7;
     await sleep(0);
     expect(error).toHaveBeenCalledWith(expect.stringContaining("circular dependency"));
-    expect(effect).toHaveBeenCalledTimes(1);
+    expect(unrelated).toHaveBeenLastCalledWith(7);
+    expect(effect).toHaveBeenCalledTimes(2);
     error.mockRestore();
   });
 

@@ -136,6 +136,10 @@ function flush() {
       // microtask where nothing can catch it.
       if (++n > MAX_FLUSH) {
         console.error("echox: circular dependency, updates did not settle");
+        // The effects held back for a computed that never settles still have an update of
+        // their own to make, and it is the only one they will get: dropped with the queue,
+        // a write to state that runaway never touches was lost with it.
+        for (const effect of waiting) if (!effect._derived) invoke(effect);
         return;
       }
       for (const state of updates) for (const effect of state.deps) waiting.add(effect);
@@ -154,22 +158,25 @@ function flush() {
       // next pass rather than being dropped from this one.
       for (const effect of batch) waiting.delete(effect);
 
-      for (const effect of batch) {
-        // An effect disposed earlier in this same pass — by a join clearing the clones it
-        // replaced — must stay disposed, not be re-run and re-registered.
-        if (effect._states === null) continue;
-        try {
-          // Re-run under the owner it was born with, so what it creates is owned too.
-          run(effect._owner, () => retrack(effect));
-        } catch (error) {
-          // Report and carry on. One broken binding must not abandon the others pending
-          // in this batch, and throwing from a microtask is uncatchable anyway.
-          console.error(error);
-        }
-      }
+      for (const effect of batch) invoke(effect);
     }
   } finally {
     updates = null;
+  }
+}
+
+// Re-runs one effect of a batch.
+function invoke(effect) {
+  // An effect disposed earlier in this same pass — by a join clearing the clones it
+  // replaced — must stay disposed, not be re-run and re-registered.
+  if (effect._states === null) return;
+  try {
+    // Re-run under the owner it was born with, so what it creates is owned too.
+    run(effect._owner, () => retrack(effect));
+  } catch (error) {
+    // Report and carry on. One broken binding must not abandon the others pending in this
+    // batch, and throwing from a microtask is uncatchable anyway.
+    console.error(error);
   }
 }
 
