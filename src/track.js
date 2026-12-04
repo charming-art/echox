@@ -19,10 +19,15 @@ export function track(effect) {
   // An effect's dependencies and owner are kept on the function itself, so tracking one
   // function twice collapses the two into a single effect, owned by whichever tracked it
   // first: the other owner can never dispose it. Each call needs a function of its own.
-  // One that collected no dependencies holds neither, so it is free to track again, and so
-  // is one whose owner has since disposed it — under whatever owner is current now.
-  if (effect._states?.size) throw new Error("echox: this effect is already tracked; track a function of its own");
-  if (effect._states === null) effect._owner = undefined;
+  // Only a function holding neither is free to track again: testing the dependencies alone
+  // let one through whose dependencies had since shrunk to none but which an owner still
+  // held, which is the very leak this guards.
+  if (effect._states === null) {
+    // Its owner disposed it, so the next owner may take it.
+    effect._owner = undefined;
+  } else if (effect._states?.size || effect._owner !== undefined) {
+    throw new Error("echox: this effect is already tracked; track a function of its own");
+  }
   return retrack(effect);
 }
 

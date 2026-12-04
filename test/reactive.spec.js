@@ -161,6 +161,24 @@ describe("reactive", () => {
     expect(() => track(bare)).not.toThrow();
   });
 
+  // Testing the dependencies alone let through a function whose dependencies had shrunk
+  // to none but which an owner still held — the leak the guard is there for.
+  test("track(effect) should reject one still owned, whatever it last read.", async () => {
+    const d = reactive().state("n", 0).scope();
+    let reading = true;
+    const effect = () => {
+      if (reading) d.n;
+    };
+
+    reactive().view(() => (track(effect), html`<i></i>`));
+    reading = false;
+    d.n = 1; // Re-runs once more, reading nothing this time.
+    await sleep(0);
+
+    expect(effect._states.size).toBe(0);
+    expect(() => track(effect)).toThrow(/already tracked/);
+  });
+
   // The alternative to excluding a self-write: one that never settles is a circular
   // dependency like any other, and is reported rather than left to hang.
   test("reactive() should report an effect whose own write never settles.", async () => {
