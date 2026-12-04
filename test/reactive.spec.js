@@ -127,6 +127,24 @@ describe("reactive", () => {
     expect(effect).toHaveBeenCalledTimes(1);
   });
 
+  // A self-write was recorded before the equality check, so writing back the value it
+  // already held dropped the dependency just as a real write does, and the effect stopped.
+  test("reactive() should keep a dependency an effect only writes back unchanged.", async () => {
+    const effect = vi.fn((d) => (d.count = Math.min(d.count, 10)));
+    const d = reactive().state("count", 0).effect(effect).scope();
+
+    expect(effect).toHaveBeenCalledTimes(1);
+
+    d.count = 5; // Within range, so the effect writes 5 back over 5.
+    await sleep(0);
+    expect(effect).toHaveBeenCalledTimes(2);
+    expect(d.count).toBe(5);
+
+    d.count = 7;
+    await sleep(0);
+    expect(effect).toHaveBeenCalledTimes(3);
+  });
+
   test("reactive() should allow method names as state names.", () => {
     const d = reactive().state("state", 1).state("effect", 2).state("view", 3).scope();
     expect(d.state).toBe(1);

@@ -96,6 +96,9 @@ function setListener(node, type, value) {
 }
 
 export function get(node, key) {
+  // The listener as it was registered here, not the wrapper that carries the node and
+  // datum into it. A template wraps the callback once more before registering, so for a
+  // listener it set this is that wrapper rather than the callback the template was given.
   if (isEvent(key)) return listeners.get(node)?.[typeOf(key)]?.listener;
 
   const name = kebab(key);

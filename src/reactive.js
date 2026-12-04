@@ -98,8 +98,12 @@ function materialize(defs, owner) {
     set(target, key, value) {
       const state = states.get(key);
       if (state === undefined) return (target[key] = value), true;
-      written(state); // Marks a self-write, so an effect is not its own dependency.
       if (state.value !== value) {
+        // Marks a self-write, so an effect that writes what it reads is not its own
+        // dependency. Recorded only when something changed: an identity write is no write
+        // at all, and used to drop the dependency anyway, so an effect that normalizes a
+        // value it reads stopped re-running the first time it had nothing to normalize.
+        written(state);
         state.value = value;
         update(state);
       }
