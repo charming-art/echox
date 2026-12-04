@@ -149,22 +149,22 @@ export function run(node, callback) {
 }
 
 function clear(node) {
-  for (const child of node.children) clear(child);
-  node.children.length = 0;
-  for (const effect of node.effects) untrack(effect);
-  node.effects.length = 0;
+  // Each list is taken before it is walked, since a cleanup may dispose a sibling and
+  // detaching one splices this node's children: walked live, whatever had shifted into
+  // the gap was skipped, left tracked and never torn down.
+  for (const child of node.children.splice(0)) clear(child);
+  for (const effect of node.effects.splice(0)) untrack(effect);
 
   // Effects are untracked first, so nothing can re-run while tearing down. One cleanup
   // that throws must not strand the rest, and clearing also happens during a re-render,
   // where a throw would be uncatchable.
-  for (const cleanup of node.cleanups) {
+  for (const cleanup of node.cleanups.splice(0)) {
     try {
       cleanup();
     } catch (error) {
       console.error(error);
     }
   }
-  node.cleanups.length = 0;
 }
 
 // Disposes an owner and unlinks it from its parent, for a region that is rebuilt rather

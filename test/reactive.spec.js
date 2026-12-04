@@ -719,6 +719,35 @@ describe("reactive().dispose()", () => {
     expect(parent._owner.children).toHaveLength(1);
   });
 
+  // Detaching a sibling splices the list the teardown is walking, so whatever had shifted
+  // into the gap was skipped: never torn down, and still tracked.
+  test("should dispose every child when one cleanup disposes another.", () => {
+    const ran = [];
+    const parent = reactive().state("n", 0);
+    const kids = [];
+
+    parent.view((d) => {
+      for (const name of ["a", "b", "c", "d"]) {
+        const kid = reactive()
+          .state("m", 1)
+          .effect((s) => {
+            s.m;
+            return () => {
+              ran.push(name);
+              if (name === "c") kids[0].dispose(); // A sibling already torn down.
+            };
+          });
+        kid.scope();
+        kids.push(kid);
+      }
+      return html`<div>${() => d.n}</div>`;
+    });
+
+    parent.dispose();
+    expect(ran.sort()).toEqual(["a", "b", "c", "d"]);
+    for (const kid of kids) expect(kid._owner.effects).toHaveLength(0);
+  });
+
   // Detaching must not cost a child the teardown it gets from its parent.
   test("should still dispose a child the parent outlives it by.", () => {
     const cleanup = vi.fn();
