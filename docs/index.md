@@ -344,7 +344,6 @@ document.body.append(html`<span>hello world</span>`);
 - [_reactive_.**dispose**](#reactive-dispose) - stop the effects and run their cleanups.
 - [_ex_.**html**](#html) - create HTML elements from a data-driven tagged template.
 - [_ex_.**svg**](#svg) - create SVG elements from a data-driven tagged template.
-- [_ex_.**attr**](#attr) - get or set an attribute, style or event listener of a node.
 - [_ex_.**track**](#track) - run a function and re-run it when state it read changes.
 
 ## **reactive()** {#reactive}
@@ -460,38 +459,14 @@ Renders the specified markup as SVG and returns the node, or a document fragment
 const chart = svg`<svg ${{width: 100, height: 100}}></svg>`;
 ```
 
-## **attr(_node_, _key_[, _value_])** {#attr}
-
-If _value_ is not specified, gets the current value of the specified key. The live property is preferred over the attribute, so a value a user has typed is returned rather than the one the markup was parsed with.
-
-```js
-const div = html`<div ${{id: "title", style_background: "red"}}></div>`;
-
-attr(div, "id"); // "title"
-attr(div, "style-background"); // "red"
-```
-
-If _value_ is specified, sets it on the node.
-
-```js
-attr(node, "width", 100);
-attr(node, "style-background", "steelblue");
-attr(node, "onclick", (event, node) => console.log(node));
-```
-
-If _value_ is `null`, the attribute is removed. For an event listener, `null` or `undefined` removes it; any other listener replaces the previous one.
-
-```js
-attr(input, "checked", null);
-attr(node, "onclick", null);
-```
-
 ## **track(_effect_)** {#track}
 
-Runs `effect` immediately and re-runs it whenever state it read changes. Templates use this for every function binding; it is exported for reactive work outside a template.
+Runs `effect` immediately and re-runs it whenever state it read changes. Templates use this for every function binding, which is why any function in a template is reactive. It is exported for reactive work whose result is not a DOM attribute or child — a document title, storage, a canvas, another library.
 
 ```js
 const node = reactive()
   .state("count", 0)
   .view((d) => (track(() => (document.title = `Count: ${d.count}`)), html`<span />`));
 ```
+
+[effect](#reactive-effect) is `track` with a lifetime: it belongs to the chain that declared it, so it is disposed with the view and may return a cleanup. A `track` call inside `view` or `scope` — as above — is owned the same way. One made outside either belongs to nobody, and keeps running for as long as the state it read exists, so prefer `effect` wherever there is a chain to put it on.

@@ -1,5 +1,10 @@
 import {describe, expect, test, vi} from "vitest";
-import {attr, html, svg} from "../src/index.js";
+import {get, set} from "../src/attr.js";
+import {html, svg} from "../src/index.js";
+
+// set and get are internal, so give the tests the two-or-three-argument shape they read
+// best with.
+const attr = (node, key, ...value) => (value.length ? set(node, key, value[0]) : get(node, key));
 
 describe("attr", () => {
   test("attr(node, key, value) should set an attribute.", () => {

@@ -80,7 +80,7 @@ function setListener(node, type, value) {
   listeners.set(node, events);
 }
 
-function get(node, key) {
+export function get(node, key) {
   if (isEvent(key)) return listeners.get(node)?.[typeOf(key)]?.listener;
 
   const name = kebab(key);
@@ -95,9 +95,4 @@ function get(node, key) {
     if (value === null || typeof value !== "object") return value;
   }
   return node.getAttribute(name);
-}
-
-export function attr(node, key, value) {
-  if (arguments.length === 2) return get(node, key);
-  set(node, key, value);
 }
