@@ -29,6 +29,10 @@ export const SVG = {rawText: new Set(["script", "style"]), selfClosing: true};
 
 const SPACE = /\s/;
 
+// What may follow a tag's name: whitespace, a slash, ">", or the end of this string.
+const isTagEnd = (character) =>
+  character === undefined || character === "/" || character === ">" || SPACE.test(character);
+
 const ATTRIBUTE_VALUE = "echox: cannot interpolate an attribute value; interpolate the whole attribute object";
 
 const TAG_OBJECT = "an interpolation in a tag must be an object of attributes";
@@ -101,7 +105,13 @@ function scan(string, state, dialect) {
   let i = 0;
   while (i < string.length) {
     if (state.raw) {
-      const close = string.toLowerCase().indexOf(`</${state.raw}`, i);
+      // The name has to end where the parser says a tag's name ends, or </stylex> read as
+      // the close of a <style>: raw text was left early, and a marker after it reached the
+      // DOM as its own source text.
+      const lower = string.toLowerCase();
+      const end = `</${state.raw}`;
+      let close = lower.indexOf(end, i);
+      while (close >= 0 && !isTagEnd(lower[close + end.length])) close = lower.indexOf(end, close + 1);
       if (close < 0) return;
       state.raw = null;
       // Resumed at the "<", so the end tag is read like any other: skipping past it left

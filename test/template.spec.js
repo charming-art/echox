@@ -352,6 +352,51 @@ describe("template parsing", () => {
     expect(() => html`<title>a</title class=${"x"}>`).toThrow(/closing tag/);
   });
 
+  // The close was found by name alone, so </stylex> ended raw text that the parser keeps
+  // open, and a marker after it reached the DOM as its own source text.
+  test("should not let a near-miss end tag close raw text.", () => {
+    expect(
+      () =>
+        html`<style>
+          a</stylex>${"x"}
+        </style>`,
+    ).toThrow(/<style>/);
+    expect(html`<div><title>a</titlex>b</title><i ${{id: "c"}}></i></div>`.querySelector("title").textContent).toBe(
+      "a</titlex>b",
+    );
+  });
+
+  test("should close raw text on every terminator the parser allows.", () => {
+    const ids = (node) => node.querySelector("i").id;
+    expect(
+      ids(
+        html`<div>
+          <style>
+            a</style
+          ><i ${{id: "b"}}></i>
+        </div>`,
+      ),
+    ).toBe("b");
+    expect(
+      ids(
+        html`<div>
+          <style>
+            a</style
+          ><i ${{id: "b"}}></i>
+        </div>`,
+      ),
+    ).toBe("b");
+    expect(
+      ids(
+        html`<div>
+          <style>
+            a</style
+          ><i ${{id: "b"}}></i>
+        </div>`,
+      ),
+    ).toBe("b");
+  });
+
   test("should carry on after a raw-text element closes.", () => {
     const node = html`<div>
       <style>
