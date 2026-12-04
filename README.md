@@ -76,9 +76,11 @@ const toggle = html`<button ${{onclick: () => (store.theme = store.theme === "li
 const label = html`<span>${() => store.theme}</span>`;
 ```
 
-A view is disposed on its own once its root has been mounted and later removed from the
-document. For a scope you keep by hand, call `dispose()` on the builder: it runs the
-effect cleanups once and stops every binding it owns.
+Teardown is explicit. `dispose()` on the builder stops every binding it owns and runs the
+effect cleanups, and it reaches components created inside its views, so one call at the
+point where you appended covers the tree below it. Removing a node from the document does
+not dispose it: echox hands you real nodes and does not own the page, so it does not try to
+guess their lifetime from the DOM.
 
 ## Documentation 📚
 

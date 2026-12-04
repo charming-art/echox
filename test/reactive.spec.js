@@ -138,58 +138,6 @@ describe("reactive", () => {
     const el = document.createElement("div");
     expect(reactive().view(() => el)).toBe(el);
   });
-
-  test("reactive().view(render) should run effect cleanups once its root is removed.", async () => {
-    const cleanup = vi.fn();
-    const node = reactive()
-      .state("count", 0)
-      .effect(() => cleanup)
-      .view(() => document.createElement("div"));
-
-    document.body.append(node);
-    await sleep(0);
-    expect(cleanup).toHaveBeenCalledTimes(0);
-
-    node.remove();
-    await sleep(0);
-    expect(cleanup).toHaveBeenCalledTimes(1);
-  });
-
-  test("reactive().view(render) should stop effects once its root is removed.", async () => {
-    const effect = vi.fn((d) => d.count);
-    let scope;
-    const node = reactive()
-      .state("count", 0)
-      .effect(effect)
-      .view((d) => ((scope = d), document.createElement("div")));
-
-    document.body.append(node);
-    scope.count++;
-    await sleep(0);
-    expect(effect).toHaveBeenCalledTimes(2);
-
-    node.remove();
-    await sleep(0);
-
-    scope.count++;
-    await sleep(0);
-    expect(effect).toHaveBeenCalledTimes(2); // No longer tracked.
-  });
-
-  test("reactive().view(render) should not dispose a node that was never mounted.", async () => {
-    const cleanup = vi.fn();
-    reactive()
-      .effect(() => cleanup)
-      .view(() => document.createElement("div"));
-
-    // Mutate the document so the observer sweeps, proving the guard holds.
-    const other = document.createElement("span");
-    document.body.append(other);
-    other.remove();
-    await sleep(0);
-
-    expect(cleanup).toHaveBeenCalledTimes(0);
-  });
 });
 
 describe("track", () => {
@@ -497,64 +445,51 @@ describe("effect lifetime", () => {
     await sleep(0);
     expect(effect).toHaveBeenCalledTimes(2);
   });
+});
 
-  // Both views shared the builder's owner, so unmounting either disposed the other's
-  // bindings while it was still on the page.
-  test("should not let one view's removal stop another that is still mounted.", async () => {
+describe("cleanup ownership", () => {
+  // Lifetime is explicit: a view removed from the document keeps running, and dispose is
+  // what stops it. One dispose reaches every view the builder made.
+  test("should keep a removed view running until it is disposed.", async () => {
+    const effect = vi.fn((d) => d.n);
+    const rx = reactive().state("n", 0).effect(effect);
+    const d = rx.scope();
+    const node = rx.view(() => html`<b>${() => d.n}</b>`);
+
+    document.body.append(node);
+    node.remove();
+    await sleep(0);
+
+    d.n = 1;
+    await sleep(0);
+    expect(effect).toHaveBeenCalledTimes(2);
+    expect(node.textContent).toBe("1");
+
+    rx.dispose();
+    d.n = 2;
+    await sleep(0);
+    expect(effect).toHaveBeenCalledTimes(2);
+    expect(node.textContent).toBe("1");
+  });
+
+  test("should dispose every view the builder made.", async () => {
     const rx = reactive().state("n", 0);
     const d = rx.scope();
     const first = rx.view(() => html`<i>${() => d.n}</i>`);
     const second = rx.view(() => html`<u>${() => d.n}</u>`);
 
-    document.body.append(first, second);
-    await sleep(0);
-
-    first.remove();
-    await sleep(0);
-
     d.n = 1;
     await sleep(0);
+    expect(first.textContent).toBe("1");
     expect(second.textContent).toBe("1");
 
-    second.remove();
+    rx.dispose();
+    d.n = 2;
+    await sleep(0);
+    expect(first.textContent).toBe("1");
+    expect(second.textContent).toBe("1");
   });
 
-  test("should run the scope's cleanups once the last view goes.", async () => {
-    const cleanup = vi.fn();
-    const rx = reactive()
-      .state("n", 0)
-      .effect(() => cleanup);
-    rx.scope();
-    const first = rx.view(() => document.createElement("i"));
-    const second = rx.view(() => document.createElement("u"));
-
-    document.body.append(first, second);
-    await sleep(0);
-
-    first.remove();
-    await sleep(0);
-    expect(cleanup).not.toHaveBeenCalled();
-
-    second.remove();
-    await sleep(0);
-    expect(cleanup).toHaveBeenCalledTimes(1);
-  });
-
-  // A node appended and removed inside one mutation batch is already disconnected when
-  // the observer runs, so mounting has to be learned from the records too.
-  test("should dispose a view mounted and removed inside one batch.", async () => {
-    const cleanup = vi.fn();
-    const rx = reactive().effect(() => cleanup);
-    const node = rx.view(() => document.createElement("div"));
-
-    document.body.append(node);
-    node.remove();
-    await sleep(0);
-    expect(cleanup).toHaveBeenCalledTimes(1);
-  });
-});
-
-describe("cleanup ownership", () => {
   // Cleanups used to be held on the builder, so clearing an owner stopped a nested
   // component's effects without ever running their cleanups.
   test("should run a nested component's cleanups when its parent is disposed.", () => {

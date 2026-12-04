@@ -426,22 +426,34 @@ Nothing is mounted, so nothing disposes a scope made this way on its own — cal
 
 Calls [scope](#reactive-scope), then `render(scope)`, and returns the node it produced.
 
-The returned node owns the view's lifetime: once it has been added to the document and later removed, the bindings it rendered stop. A node that was never mounted is never disposed.
+The node is rendered under the builder's owner, which is what ties its bindings to the builder: [dispose](#reactive-dispose) stops them. **Removing the node from the document does not**, because echox hands you real nodes and does not own the page, so it cannot know whether a node is gone for good or on its way somewhere else. Lifetime is yours to end.
 
 ```js
-const node = reactive()
-  .state("n", 0)
-  .view((d) => html`<button ${{onclick: () => d.n++}}>${() => d.n}</button>`);
+const rx = reactive().state("n", 0);
+const node = rx.view((d) => html`<button ${{onclick: () => d.n++}}>${() => d.n}</button>`);
 
 document.body.append(node);
-node.remove(); // bindings stop, effect cleanups run
+
+node.remove();
+rx.dispose(); // bindings stop, effect cleanups run
 ```
 
-Each view holds its own bindings, so one of several views leaving the document does not disturb the others. The scope outlives any single view, so its effects are torn down with the last one still mounted.
+You rarely need this. A component that lives as long as the page needs no teardown at all, and **a component created inside another's render is disposed with its parent**, because its owner nests under that parent's. One `dispose` at the point where you appended covers everything below it:
+
+```js
+const app = reactive().state("route", "home");
+document.body.append(app.view(() => html`<main>${Counter()} ${Todo()}</main>`));
+
+app.dispose(); // reaches Counter and Todo as well
+```
+
+The same nesting is why nothing leaks inside a [data join](#binding-data): a join disposes the bindings and components of the rows it replaces each time its data changes.
 
 ## _reactive_.**dispose()** {#reactive-dispose}
 
-Stops every binding and effect the scope owns and runs the effect cleanups, once. It is what a view calls for you when its root leaves the document; call it by hand for a scope made with [scope](#reactive-scope).
+Stops every binding and effect under the builder and runs the effect cleanups. It reaches everything created inside its views, nested components included, since each nests under the builder's owner.
+
+Disposing is final: `scope` and `view` throw afterwards, rather than handing back a scope whose effects are quietly dead.
 
 ```js
 const rx = reactive()
