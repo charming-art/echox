@@ -21,11 +21,10 @@
     "src"
   ],
   "scripts": {
-    "dev": "vite dev playground",
     "test": "npm run test:js && npm run test:lint && npm run test:format",
     "test:js": "vitest",
     "test:lint": "eslint src test",
-    "test:format": "prettier --check src test playground",
+    "test:format": "prettier --check src test",
     "docs:dev": "vitepress dev docs",
     "docs:build": "vitepress build docs",
     "docs:preview": "vitepress preview docs",
