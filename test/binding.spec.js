@@ -332,6 +332,40 @@ describe("reactive data joins", () => {
   });
 });
 
+describe("a data join that throws", () => {
+  // The join cleared its owner and removed its rows before building the replacements, so
+  // a datum whose binding threw swept the rendered rows away and left the region empty.
+  test("should keep the rows it has when a row's binding throws.", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const d = reactive().state("items", [1, 2]).scope();
+    const node = html`<ul>
+      <li
+        ${{
+          data: () => d.items,
+          textContent: (x) => {
+            if (x === 3) throw new Error("boom");
+            return x;
+          },
+        }}
+      ></li>
+    </ul>`;
+    const rows = () => [...node.querySelectorAll("li")].map((li) => li.textContent);
+
+    expect(rows()).toEqual(["1", "2"]);
+
+    d.items = [3];
+    await sleep(0);
+    expect(error).toHaveBeenCalled();
+    expect(rows()).toEqual(["1", "2"]);
+
+    // And the next pass still re-joins.
+    d.items = [4, 5];
+    await sleep(0);
+    expect(rows()).toEqual(["4", "5"]);
+    error.mockRestore();
+  });
+});
+
 describe("reactive events", () => {
   test("should let a listener drive a bound value.", async () => {
     const [node] = mount((capture) =>

@@ -1,5 +1,5 @@
 import {isEvent, set} from "./attr.js";
-import {clear, detach, nest, run, track} from "./track.js";
+import {detach, nest, run, track} from "./track.js";
 
 const TYPE_ELEMENT = 1;
 
@@ -305,27 +305,37 @@ function applyJoin(site, values, context) {
   const anchor = document.createComment("");
   node.replaceWith(anchor);
 
-  // A child owner, so each pass disposes the bindings of the clones it replaces.
-  const scope = nest();
+  // Each pass builds under its own owner, so the clones it replaces have their bindings
+  // disposed, and a datum whose binding throws costs only the pass that failed: the rows
+  // on screen stay where they are rather than being swept away, as in applyChildren.
+  let region = null;
   let clones = [];
 
   const live = track(() => {
     const data = dataOf(site, context, anchor);
-    clear(scope);
+    const next = nest();
+    const built = [];
+    const fragment = document.createDocumentFragment();
+    try {
+      run(next, () => {
+        for (let i = 0; i < data.length; i++) {
+          const clone = blueprint.cloneNode(true);
+          const scoped = [data[i], i, data];
+          applyAttributes(clone, attrs, scoped);
+          hydrate(clone, values, scoped);
+          built.push(clone);
+          fragment.append(clone);
+        }
+      });
+    } catch (error) {
+      detach(next);
+      throw error;
+    }
+    if (region !== null) detach(region);
+    region = next;
     for (const clone of clones) clone.remove();
-    clones = [];
-    run(scope, () => {
-      const fragment = document.createDocumentFragment();
-      for (let i = 0; i < data.length; i++) {
-        const clone = blueprint.cloneNode(true);
-        const scoped = [data[i], i, data];
-        applyAttributes(clone, attrs, scoped);
-        hydrate(clone, values, scoped);
-        clones.push(clone);
-        fragment.append(clone);
-      }
-      anchor.before(fragment);
-    });
+    anchor.before(fragment);
+    clones = built;
   });
 
   if (!live) anchor.remove();

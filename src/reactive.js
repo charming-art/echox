@@ -42,17 +42,25 @@ class Reactive {
     run(this._owner, () => {
       for (const define of this._effects) {
         let cleanup;
-        track(() => {
-          // Forgotten before it runs, so a define that throws does not leave the same
-          // teardown behind to run a second time on the next pass.
-          const previous = cleanup;
-          cleanup = undefined;
-          // Outside tracking: state the cleanup reads is not a dependency of the effect.
-          if (isFunction(previous)) untracked(previous);
-          cleanup = define(scope);
-        });
+        // Reported and stepped over, the way a re-run is in flush. One effect that throws
+        // on its first run must not abort the effects declared after it: the scope is
+        // already cached by then, so a retry is a no-op and they would stay dead for good.
+        try {
+          track(() => {
+            // Forgotten before it runs, so a define that throws does not leave the same
+            // teardown behind to run a second time on the next pass.
+            const previous = cleanup;
+            cleanup = undefined;
+            // Outside tracking: state the cleanup reads is not a dependency of the effect.
+            if (isFunction(previous)) untracked(previous);
+            cleanup = define(scope);
+          });
+        } catch (error) {
+          console.error(error);
+        }
         // Registered with the owner rather than held here, so clearing an owner anywhere
-        // in the tree runs it — a component inside a data join's row included.
+        // in the tree runs it — a component inside a data join's row included. Registered
+        // even when the first run threw, since a later one may yet set a cleanup.
         onCleanup(() => isFunction(cleanup) && cleanup());
       }
     });

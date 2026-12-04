@@ -592,6 +592,36 @@ describe("cleanup ownership", () => {
     expect(cleanup).toHaveBeenCalledTimes(1);
     error.mockRestore();
   });
+
+  // The loop that runs the effects was unguarded, and the scope is already cached by the
+  // time it runs, so one effect throwing aborted every effect after it for good: a retry
+  // found the scope built and did nothing.
+  test("an effect that throws on its first run should not abort the ones after it.", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const later = vi.fn();
+    const cleanup = vi.fn();
+    const rx = reactive()
+      .state("n", 0)
+      .effect(() => {
+        throw new Error("boom");
+      })
+      .effect((d) => (later(d.n), cleanup));
+
+    const d = rx.scope();
+    expect(later).toHaveBeenCalledTimes(1);
+    expect(error).toHaveBeenCalledTimes(1);
+
+    // Registered, so it is still reactive and still has a cleanup to run.
+    d.n = 1;
+    await sleep(0);
+    expect(later).toHaveBeenCalledTimes(2);
+
+    // Its cleanup ran before that re-run, and runs once more on dispose.
+    expect(cleanup).toHaveBeenCalledTimes(1);
+    rx.dispose();
+    expect(cleanup).toHaveBeenCalledTimes(2);
+    error.mockRestore();
+  });
 });
 
 describe("reactive().dispose()", () => {
