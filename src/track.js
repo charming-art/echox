@@ -7,27 +7,38 @@
 
 const MAX_FLUSH = 1000;
 
-let active; // The effect currently being tracked, if any.
+let active = null; // The effect being tracked, if any.
 
-let owner; // The owner collecting new effects, if any.
+let owner = null; // The owner collecting new effects, if any.
 
 let updates = null; // States changed since the last flush, or null when none are pending.
 
 export function track(effect) {
+  // Drop the previous dependencies, or an effect would keep re-running for a state that
+  // a conditional branch no longer reads.
+  if (effect._states) for (const state of effect._states) state.deps.delete(effect);
+
   const previous = active;
-  const current = (active = {effect, getters: new Set(), setters: new Set()});
+  const current = (active = {getters: new Set(), setters: new Set()});
   let value;
   try {
     value = effect();
   } finally {
     active = previous;
   }
+
+  let tracked = false;
   for (const state of current.getters) {
     // A state both read and written by one effect is a self-cycle, not a dependency.
-    if (!current.setters.has(state)) state.deps.add(effect);
+    if (current.setters.has(state)) continue;
+    state.deps.add(effect);
+    tracked = true;
   }
   effect._states = current.getters;
-  owner?.effects.push(effect);
+
+  // An effect with no dependencies can never re-run, so no owner needs to hold it.
+  if (tracked) owner?.effects.push(effect);
+
   return value;
 }
 
@@ -49,7 +60,7 @@ export function update(state) {
 }
 
 export function untrack(effect) {
-  for (const state of effect._states ?? []) state.deps.delete(effect);
+  if (effect._states) for (const state of effect._states) state.deps.delete(effect);
   effect._states = null;
 }
 
@@ -66,20 +77,39 @@ function flush() {
     const effects = new Set();
     for (const state of updates) for (const effect of state.deps) effects.add(effect);
     updates = new Set();
-    // Re-track, so dependencies gained in a new branch are picked up.
     for (const effect of effects) track(effect);
   }
   updates = null;
 }
 
-// Runs callback with a fresh owner, returning a dispose for every effect it created.
-export function own(callback) {
+// Owners form a tree, so disposing a component also disposes the bindings created inside
+// it, including those a data join made for clones it has since replaced.
+export function nest() {
+  const node = {effects: [], children: []};
+  owner?.children.push(node);
+  return node;
+}
+
+export function run(node, callback) {
   const previous = owner;
-  const current = (owner = {effects: []});
+  owner = node;
   try {
     callback();
   } finally {
     owner = previous;
   }
-  return () => current.effects.forEach(untrack);
+}
+
+export function clear(node) {
+  for (const child of node.children) clear(child);
+  node.children.length = 0;
+  for (const effect of node.effects) untrack(effect);
+  node.effects.length = 0;
+}
+
+// Runs callback under a fresh owner, returning a dispose for everything it created.
+export function own(callback) {
+  const node = nest();
+  run(node, callback);
+  return () => clear(node);
 }

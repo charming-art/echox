@@ -1,4 +1,5 @@
 import {set} from "./attr.js";
+import {clear, nest, run, track} from "./track.js";
 
 const TYPE_ELEMENT = 1;
 
@@ -140,8 +141,11 @@ function indexOf(string) {
 
 function applyAttributes(node, attrs, context) {
   for (const [key, value] of Object.entries(attrs)) {
+    // Listeners are not tracked; re-running one would only re-register it.
     if (key.startsWith("on")) set(node, key, listener(value, node, context));
-    else if (isFunction(value)) set(node, key, call(value, context, node));
+    // Tracking every function is what makes a binding live. One that reads no state
+    // collects no dependencies and so simply runs once, like a plain data callback.
+    else if (isFunction(value)) track(() => set(node, key, call(value, context, node)));
     else set(node, key, value);
   }
 }
@@ -159,35 +163,82 @@ function listener(value, node, context) {
 }
 
 function applyChildren(site, values, context) {
+  const value = values[site.index];
+  const anchor = site.node;
+  if (!isFunction(value)) return anchor.replaceWith(...normalize(value, context, anchor));
+
+  // The comment marker stays as an anchor so the binding can re-render in place.
+  let nodes = [];
+  const effect = () => {
+    const next = normalize(call(value, context, anchor), context, anchor);
+    for (const node of nodes) node.remove();
+    anchor.before(...next);
+    nodes = next;
+    return next[0];
+  };
+  track(effect);
+
+  // With no dependencies this can never re-render, so the anchor is not needed and the
+  // result is exactly what a static interpolation produces.
+  if (effect._states.size === 0) anchor.remove();
+}
+
+function normalize(value, context, node) {
   const nodes = [];
-  for (const child of [values[site.index]].flat(Infinity)) {
+  for (const child of [value].flat(Infinity)) {
     const driven = isFunction(child) && context !== null;
-    const value = driven ? call(child, context, site.node) : child;
-    if (isFalsy(value)) continue;
-    if (!isNode(value)) nodes.push(new Text(String(value)));
+    const resolved = driven ? call(child, context, node) : child;
+    if (isFalsy(resolved)) continue;
+    if (!isNode(resolved)) nodes.push(document.createTextNode(String(resolved)));
     // A node reaching several datums has to be cloned, or each datum would move the one.
-    else nodes.push(driven || context === null ? value : value.cloneNode(true));
+    else nodes.push(driven || context === null ? resolved : resolved.cloneNode(true));
   }
-  site.node.replaceWith(...nodes);
+  return nodes;
 }
 
 function applyJoin(site, values, context) {
   const {node, attrs} = site;
+
+  // The subtree is kept as a blueprint, so the join can be rebuilt when its data
+  // changes, and an anchor marks where the clones belong.
+  const blueprint = node.cloneNode(true);
+  const anchor = document.createComment("");
+  node.replaceWith(anchor);
+
+  // A child owner, so each pass disposes the bindings of the clones it replaces.
+  const scope = nest();
+  let clones = [];
+
+  const effect = () => {
+    const data = dataOf(site, context, anchor);
+    clear(scope);
+    for (const clone of clones) clone.remove();
+    clones = [];
+    run(scope, () => {
+      const fragment = document.createDocumentFragment();
+      for (let i = 0; i < data.length; i++) {
+        const clone = blueprint.cloneNode(true);
+        const scoped = [data[i], i, data];
+        applyAttributes(clone, attrs, scoped);
+        hydrate(clone, values, scoped);
+        clones.push(clone);
+        fragment.append(clone);
+      }
+      anchor.before(fragment);
+    });
+    return clones[0];
+  };
+  track(effect);
+
+  if (effect._states.size === 0) anchor.remove();
+}
+
+function dataOf(site, context, node) {
   const data = isFunction(site.data) ? call(site.data, context, node) : site.data;
   if (data === null || data === undefined || typeof data.length !== "number") {
     throw new Error("echox: data must be an array");
   }
-
-  const clones = document.createDocumentFragment();
-  for (let i = 0; i < data.length; i++) {
-    const clone = node.cloneNode(true);
-    const scoped = [data[i], i, data];
-    applyAttributes(clone, attrs, scoped);
-    hydrate(clone, values, scoped);
-    clones.append(clone);
-  }
-
-  node.replaceWith(clones);
+  return data;
 }
 
 // A lone node is detached from the fragment, so it does not carry a phantom parent.
