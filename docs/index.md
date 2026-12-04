@@ -370,6 +370,8 @@ reactive()
 
 Because the builder and the scope are separate objects, method names are not reserved — `state`, `effect` and `view` are all usable as state names.
 
+The definitions are read once, when the scope is materialized, so declaring after that throws: a state added later would be a plain property of the scope rather than a reactive one, and an effect added later would never run.
+
 ## _reactive_.**state(_key, value_)** {#reactive-state}
 
 Declares a **state** named `key` with initial `value`. Inside `view`, `computed` and `effect`, the scope exposes `key` as a readable and assignable property; assigning to it schedules an update of every binding, computed and effect that read it. Updates are batched, so several writes in one turn produce one update.

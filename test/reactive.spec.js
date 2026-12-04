@@ -781,6 +781,21 @@ describe("reactive().dispose()", () => {
     expect(cleanup).toHaveBeenCalledTimes(1);
   });
 
+  // The definitions are read once, so one added afterwards was never seen: the state
+  // became a plain property of the scope and the effect never ran.
+  test("should reject a declaration added after the scope is built.", () => {
+    const rx = reactive().state("a", 1);
+    rx.scope();
+
+    expect(() => rx.state("b", 2)).toThrow(/already materialized/);
+    expect(() => rx.computed("c", () => 3)).toThrow(/already materialized/);
+    expect(() => rx.effect(() => {})).toThrow(/already materialized/);
+
+    // Disposing is reported as disposing, which is the more useful of the two.
+    rx.dispose();
+    expect(() => rx.state("b", 2)).toThrow(/has been disposed/);
+  });
+
   test("should leave dispose usable as a state name.", () => {
     const d = reactive().state("dispose", 1).state("scope", 2).state("view", 3).scope();
     expect(d.dispose).toBe(1);

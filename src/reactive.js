@@ -6,6 +6,8 @@ const isFunction = (value) => typeof value === "function";
 
 const DISPOSED = "echox: this reactive has been disposed";
 
+const MATERIALIZED = "echox: this reactive is already materialized; declare before scope or view";
+
 // A lazy builder. State, computed and effect definitions are collected, then scope
 // materializes them and runs the effects, and view renders the DOM. Because the
 // builder and the scope are separate objects, method names are never reserved as state
@@ -19,16 +21,26 @@ class Reactive {
     this._disposed = false;
   }
   state(key, value) {
+    this._declare();
     this._defs.set(key, {key, value, define: null});
     return this;
   }
   computed(key, define) {
+    this._declare();
     this._defs.set(key, {key, value: UNSET, define});
     return this;
   }
   effect(define) {
+    this._declare();
     this._effects.push(define);
     return this;
+  }
+  // The definitions are read once, when the scope is materialized, so one added afterwards
+  // would never be seen: the state was a plain property of the scope rather than a
+  // reactive one, and the effect simply never ran.
+  _declare() {
+    if (this._disposed) throw new Error(DISPOSED);
+    if (this._scope !== null) throw new Error(MATERIALIZED);
   }
   // Materializes the scope and runs the effects, after every definition is registered so
   // declaration order does not matter. Idempotent, so view can build on it.
