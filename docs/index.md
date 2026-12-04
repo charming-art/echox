@@ -12,13 +12,13 @@ It works out of the box without the need for compilation or transpilation while 
 - Readable templates
 - Native DOM, no virtual DOM
 
-The philosophy for EchoX is **UI = f(reactive, template)**, and [APIs](#api-index) are designed around it: [component](#component) declares reactive state, and [html](#html) / [svg](#svg) turn markup into real DOM nodes.
+The philosophy for EchoX is **UI = f(reactive, template)**, and [APIs](#api-index) are designed around it: [reactive](#reactive) declares reactive state, and [html](#html) / [svg](#svg) turn markup into real DOM nodes.
 
 ```js
-import {component, html} from "echox";
+import {reactive, html} from "echox";
 
 function Counter({initial = 0} = {}) {
-  return component()
+  return reactive()
     .state("count", initial)
     .computed("double", (d) => d.count * 2)
     .effect((d) => console.log(d.count, d.double))
@@ -37,10 +37,10 @@ document.body.append(Counter({initial: 3}));
 
 ## One Shape for Every Component
 
-A component is `component()`, any number of `state`, `computed` and `effect` declarations, and a terminating `view` that returns the DOM. Every callback in that chain receives the reactive scope as its first argument, conventionally named `d`, so the chain reads uniformly.
+A component is `reactive()`, any number of `state`, `computed` and `effect` declarations, and a terminating `view` that returns the DOM. Every callback in that chain receives the reactive scope as its first argument, conventionally named `d`, so the chain reads uniformly.
 
 ```js
-component()
+reactive()
   .state("count", 0)
   .computed("double", (d) => d.count * 2)
   .effect((d) => console.log(d.count))
@@ -51,7 +51,7 @@ component()
 
 ```js
 function Counter({initial = 0} = {}) {
-  return component()
+  return reactive()
     .state("count", initial)
     .view((d) => html`<button ${{onclick: () => d.count++}}>${() => d.count}</button>`);
 }
@@ -59,7 +59,7 @@ function Counter({initial = 0} = {}) {
 html`<div>${Counter({initial: 0})} ${Counter({initial: 10})}</div>`;
 ```
 
-Props are ordinary function arguments, and a reactive prop is just a getter — so a piece of UI with no state of its own needs no `component()` at all:
+Props are ordinary function arguments, and a reactive prop is just a getter — so a piece of UI with no state of its own needs no `reactive()` at all:
 
 ```js
 function Toggle({label, onToggle}) {
@@ -272,7 +272,7 @@ html`<table>
 When `data` is a **function**, the join becomes reactive: changing the state it reads rebuilds the nodes.
 
 ```js
-component()
+reactive()
   .state("items", ["a", "b"])
   .view(
     (d) =>
@@ -335,52 +335,54 @@ document.body.append(html`<span>hello world</span>`);
 
 ## API Index
 
-- [_ex_.**component**](#component) - declare reactive state and render a view.
-- [_component_.**state**](#component-state) - declare a state.
-- [_component_.**computed**](#component-computed) - derive a computed state.
-- [_component_.**effect**](#component-effect) - observe an effect.
-- [_component_.**view**](#component-view) - render the DOM and return it.
+- [_ex_.**reactive**](#reactive) - declare reactive state and render a view.
+- [_reactive_.**state**](#reactive-state) - declare a state.
+- [_reactive_.**computed**](#reactive-computed) - derive a computed state.
+- [_reactive_.**effect**](#reactive-effect) - observe an effect.
+- [_reactive_.**join**](#reactive-join) - materialize the scope and return it.
+- [_reactive_.**view**](#reactive-view) - render the DOM and return it.
+- [_reactive_.**dispose**](#reactive-dispose) - stop the effects and run their cleanups.
 - [_ex_.**html**](#html) - create HTML elements from a data-driven tagged template.
 - [_ex_.**svg**](#svg) - create SVG elements from a data-driven tagged template.
 - [_ex_.**attr**](#attr) - get or set an attribute, style or event listener of a node.
 - [_ex_.**track**](#track) - run a function and re-run it when state it read changes.
 
-## **component()** {#component}
+## **reactive()** {#reactive}
 
-Returns a builder used to declare state and effects. Chain **`state`**, **`computed`** and **`effect`** in any order, then call **`view`** to render. The builder collects definitions; nothing is materialized until `view` runs.
+Returns a builder used to declare state and effects. Chain **`state`**, **`computed`** and **`effect`** in any order, then end with **`view`** to render the DOM, or with **`join`** for the scope alone. The builder collects definitions; nothing is materialized until one of those runs.
 
 ```js
-component()
+reactive()
   .state("n", 0)
   .computed("double", (d) => d.n * 2);
 ```
 
 Because the builder and the scope are separate objects, method names are not reserved — `state`, `effect` and `view` are all usable as state names.
 
-## _component_.**state(_key, value_)** {#component-state}
+## _reactive_.**state(_key, value_)** {#reactive-state}
 
 Declares a **state** named `key` with initial `value`. Inside `view`, `computed` and `effect`, the scope exposes `key` as a readable and assignable property; assigning to it schedules an update of every binding, computed and effect that read it. Updates are batched, so several writes in one turn produce one update.
 
 ```js
-component().state("count", 0).state("label", "go");
+reactive().state("count", 0).state("label", "go");
 ```
 
-## _component_.**computed(_key, define_)** {#component-computed}
+## _reactive_.**computed(_key, define_)** {#reactive-computed}
 
 Declares a **derived** state under `key`. `define` is `(scope) => value` and may read other fields on the scope. Computed values resolve on first read and recompute when their dependencies change, so declaration order does not matter.
 
 ```js
-component()
+reactive()
   .state("x", 2)
   .computed("area", (d) => d.x * d.x);
 ```
 
-## _component_.**effect(_effect_)** {#component-effect}
+## _reactive_.**effect(_effect_)** {#reactive-effect}
 
-Registers a side effect. Effects run once when `view` is called — after every definition is registered — and again whenever state they read changes. If `effect(scope)` **returns a function**, it is treated as a cleanup: it runs before the effect re-runs, and once more when the view is disposed.
+Registers a side effect. Effects run once when `join` or `view` is called — after every definition is registered — and again whenever state they read changes. If `effect(scope)` **returns a function**, it is treated as a cleanup: it runs before the effect re-runs, and once more when the view is disposed.
 
 ```js
-component()
+reactive()
   .state("n", 0)
   .effect((d) => {
     const id = setInterval(() => console.log(d.n), 1000);
@@ -388,20 +390,59 @@ component()
   });
 ```
 
-## _component_.**view(_render_)** {#component-view}
+## _reactive_.**join()** {#reactive-join}
 
-Materializes the scope, runs the effects, calls `render(scope)` and returns the node it produced. This is the terminal of the chain.
+Materializes the scope, runs the effects and returns the scope. Use it for state that is not tied to one view — a store several views read, or state driven from outside a template.
+
+```js
+const store = reactive().state("theme", "light").join();
+
+html`<span>${() => store.theme}</span>`;
+html`<button ${{onclick: () => (store.theme = "dark")}}>dark</button>`;
+```
+
+`join` is idempotent, and `view` calls it internally, so calling both is safe: the scope is created and the effects run exactly once.
+
+```js
+const rx = reactive().state("n", 0);
+const d = rx.join();
+const node = rx.view(() => html`<span>${() => d.n}</span>`);
+```
+
+Nothing is mounted, so nothing disposes a joined scope on its own — call [dispose](#reactive-dispose) when you are done with it.
+
+## _reactive_.**view(_render_)** {#reactive-view}
+
+Calls [join](#reactive-join), then `render(scope)`, and returns the node it produced.
 
 The returned node owns the component's lifetime: once it has been added to the document and later removed, the effects stop and their cleanups run. A node that was never mounted is never disposed.
 
 ```js
-const node = component()
+const node = reactive()
   .state("n", 0)
   .view((d) => html`<button ${{onclick: () => d.n++}}>${() => d.n}</button>`);
 
 document.body.append(node);
 node.remove(); // effects stop, cleanups run
 ```
+
+## _reactive_.**dispose()** {#reactive-dispose}
+
+Stops every binding and effect the scope owns and runs the effect cleanups, once. It is what a view calls for you when its root leaves the document; call it by hand for a scope made with [join](#reactive-join).
+
+```js
+const rx = reactive()
+  .state("n", 0)
+  .effect((d) => {
+    const id = setInterval(() => d.n++, 1000);
+    return () => clearInterval(id);
+  });
+
+rx.join();
+rx.dispose(); // the interval is cleared
+```
+
+`dispose` lives on the builder rather than the scope, so `dispose` stays usable as a state name.
 
 ## **html**\`\<markup\>\` {#html}
 
@@ -450,7 +491,7 @@ attr(node, "onclick", null);
 Runs `effect` immediately and re-runs it whenever state it read changes. Templates use this for every function binding; it is exported for reactive work outside a template.
 
 ```js
-const node = component()
+const node = reactive()
   .state("count", 0)
   .view((d) => (track(() => (document.title = `Count: ${d.count}`)), html`<span />`));
 ```

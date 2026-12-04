@@ -167,7 +167,9 @@ function applyChildren(site, values, context) {
   const anchor = site.node;
   if (!isFunction(value)) return anchor.replaceWith(...normalize(value, context, anchor));
 
-  // The comment marker stays as an anchor so the binding can re-render in place.
+  // The comment marker stays as an anchor so the binding can re-render in place, emptied
+  // so it does not show the internal marker in the rendered markup.
+  anchor.data = "";
   let nodes = [];
   const live = track(() => {
     const next = normalize(call(value, context, anchor), context, anchor);

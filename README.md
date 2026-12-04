@@ -5,10 +5,10 @@
 A lightweight reactive UI framework for declarative DOM manipulation, alternative to React, Vue and jQuery for small projects.
 
 ```js
-import {component, html} from "echox";
+import {reactive, html} from "echox";
 
 function Counter({initial = 0} = {}) {
-  return component()
+  return reactive()
     .state("count", initial)
     .computed("double", (d) => d.count * 2)
     .view(
@@ -36,9 +36,9 @@ Binding an array to an element renders one node per datum, the way D3 does. Make
 a function and the join re-renders whenever that state changes.
 
 ```js
-import {component, svg} from "echox";
+import {reactive, svg} from "echox";
 
-const chart = component()
+const chart = reactive()
   .state("values", [20, 45, 30, 60])
   .view(
     (d) => svg`<svg ${{width: 420, height: 110}}>
@@ -57,6 +57,28 @@ const chart = component()
 Every callback receives `(d, i, data, node)` — the datum, its index, the whole array and
 the node — so one that takes the datum can read reactive state too, and each datum then
 updates on its own.
+
+## Shared state 🔗
+
+`join()` ends the chain without rendering anything, returning the scope directly. It is
+how several views share one store, and it is what `view()` calls internally, so calling
+both is safe — the effects still run once.
+
+```js
+import {reactive, html} from "echox";
+
+const store = reactive().state("theme", "light").join();
+
+const toggle = html`<button ${{onclick: () => (store.theme = store.theme === "light" ? "dark" : "light")}}>
+  toggle
+</button>`;
+
+const label = html`<span>${() => store.theme}</span>`;
+```
+
+A view is disposed on its own once its root has been mounted and later removed from the
+document. For a scope you keep by hand, call `dispose()` on the builder: it runs the
+effect cleanups once and stops every binding it owns.
 
 ## Documentation 📚
 

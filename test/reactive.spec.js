@@ -1,37 +1,32 @@
 import {describe, expect, test, vi} from "vitest";
-import {component, html, track} from "../src/index.js";
+import {reactive, html, track} from "../src/index.js";
 import {sleep} from "./sleep.js";
 
-describe("component", () => {
-  test("component().state(key, value) should define readable state.", () => {
-    const d = component()
-      .state("count", 0)
-      .state("name", "John")
-      .view((d) => d);
+describe("reactive", () => {
+  test("reactive().state(key, value) should define readable state.", () => {
+    const d = reactive().state("count", 0).state("name", "John").join();
     expect(d.count).toBe(0);
     expect(d.name).toBe("John");
   });
 
-  test("component().state(key, value) should be assignable.", () => {
-    const d = component()
-      .state("count", 0)
-      .view((d) => d);
+  test("reactive().state(key, value) should be assignable.", () => {
+    const d = reactive().state("count", 0).join();
     d.count++;
     expect(d.count).toBe(1);
   });
 
-  test("component() chain should return the builder itself.", () => {
-    const s = component();
+  test("reactive() chain should return the builder itself.", () => {
+    const s = reactive();
     expect(s.state("count", 0)).toBe(s);
     expect(s.computed("double", (d) => d.count * 2)).toBe(s);
     expect(s.effect(() => {})).toBe(s);
   });
 
-  test("component().computed(key, fn) should derive state.", async () => {
-    const d = component()
+  test("reactive().computed(key, fn) should derive state.", async () => {
+    const d = reactive()
       .state("count", 0)
       .computed("double", (d) => d.count * 2)
-      .view((d) => d);
+      .join();
 
     expect(d.double).toBe(0);
     d.count++;
@@ -39,11 +34,11 @@ describe("component", () => {
     expect(d.double).toBe(2);
   });
 
-  test("component().computed(key, fn) should not care about definition order.", async () => {
-    const d = component()
+  test("reactive().computed(key, fn) should not care about definition order.", async () => {
+    const d = reactive()
       .computed("double", (d) => d.count * 2)
       .state("count", 0)
-      .view((d) => d);
+      .join();
 
     expect(d.double).toBe(0);
     d.count++;
@@ -51,13 +46,13 @@ describe("component", () => {
     expect(d.double).toBe(2);
   });
 
-  test("component().computed(key, fn) should chain and batch to one update.", async () => {
+  test("reactive().computed(key, fn) should chain and batch to one update.", async () => {
     const triple = vi.fn((d) => d.double * 3);
-    const d = component()
+    const d = reactive()
       .state("count", 0)
       .computed("double", (d) => d.count * 2)
       .computed("triple", triple)
-      .view((d) => d);
+      .join();
 
     expect(d.triple).toBe(0);
     expect(triple).toHaveBeenCalledTimes(1);
@@ -68,22 +63,16 @@ describe("component", () => {
     expect(triple).toHaveBeenCalledTimes(2);
   });
 
-  test("component().effect(fn) should run once at view, after all definitions.", () => {
+  test("reactive().effect(fn) should run once at view, after all definitions.", () => {
     const effect = vi.fn((d) => d.count);
-    component()
-      .effect(effect)
-      .state("count", 7)
-      .view((d) => d);
+    reactive().effect(effect).state("count", 7).join();
     expect(effect).toHaveBeenCalledTimes(1);
     expect(effect).toHaveBeenLastCalledWith(expect.objectContaining({}));
   });
 
-  test("component().effect(fn) should re-run when read state changes, batched.", async () => {
+  test("reactive().effect(fn) should re-run when read state changes, batched.", async () => {
     const effect = vi.fn((d) => d.count);
-    const d = component()
-      .state("count", 0)
-      .effect(effect)
-      .view((d) => d);
+    const d = reactive().state("count", 0).effect(effect).join();
     expect(effect).toHaveBeenCalledTimes(1);
     d.count++;
     d.count++;
@@ -92,23 +81,20 @@ describe("component", () => {
     expect(effect).toHaveBeenCalledTimes(2);
   });
 
-  test("component().effect(fn) should not re-run when the value is unchanged.", async () => {
+  test("reactive().effect(fn) should not re-run when the value is unchanged.", async () => {
     const effect = vi.fn((d) => d.count);
-    const d = component()
-      .state("count", 0)
-      .effect(effect)
-      .view((d) => d);
+    const d = reactive().state("count", 0).effect(effect).join();
     d.count = 0;
     await sleep(0);
     expect(effect).toHaveBeenCalledTimes(1);
   });
 
-  test("component().effect(fn) should run its cleanup before each re-run.", async () => {
+  test("reactive().effect(fn) should run its cleanup before each re-run.", async () => {
     const cleanup = vi.fn();
-    const d = component()
+    const d = reactive()
       .state("count", 0)
       .effect((d) => (d.count, cleanup))
-      .view((d) => d);
+      .join();
 
     expect(cleanup).toHaveBeenCalledTimes(0);
     d.count++;
@@ -116,13 +102,9 @@ describe("component", () => {
     expect(cleanup).toHaveBeenCalledTimes(1);
   });
 
-  test("component() should track new deps gained in a conditional branch.", async () => {
+  test("reactive() should track new deps gained in a conditional branch.", async () => {
     const effect = vi.fn((d) => d.count > 0 && d.name);
-    const d = component()
-      .state("count", 0)
-      .state("name", "jack")
-      .effect(effect)
-      .view((d) => d);
+    const d = reactive().state("count", 0).state("name", "jack").effect(effect).join();
 
     expect(effect).toHaveBeenCalledTimes(1);
     d.name = "jane"; // Not yet a dependency.
@@ -138,35 +120,28 @@ describe("component", () => {
     expect(effect).toHaveBeenCalledTimes(3);
   });
 
-  test("component() should not make a self-writing effect its own dependency.", async () => {
+  test("reactive() should not make a self-writing effect its own dependency.", async () => {
     const effect = vi.fn((d) => d.count++);
-    component()
-      .state("count", 0)
-      .effect(effect)
-      .view((d) => d);
+    reactive().state("count", 0).effect(effect).join();
     await sleep(0);
     expect(effect).toHaveBeenCalledTimes(1);
   });
 
-  test("component() should allow method names as state names.", () => {
-    const d = component()
-      .state("state", 1)
-      .state("effect", 2)
-      .state("view", 3)
-      .view((d) => d);
+  test("reactive() should allow method names as state names.", () => {
+    const d = reactive().state("state", 1).state("effect", 2).state("view", 3).join();
     expect(d.state).toBe(1);
     expect(d.effect).toBe(2);
     expect(d.view).toBe(3);
   });
 
-  test("component().view(render) should return what render returns.", () => {
+  test("reactive().view(render) should return what render returns.", () => {
     const el = document.createElement("div");
-    expect(component().view(() => el)).toBe(el);
+    expect(reactive().view(() => el)).toBe(el);
   });
 
-  test("component().view(render) should run effect cleanups once its root is removed.", async () => {
+  test("reactive().view(render) should run effect cleanups once its root is removed.", async () => {
     const cleanup = vi.fn();
-    const node = component()
+    const node = reactive()
       .state("count", 0)
       .effect(() => cleanup)
       .view(() => document.createElement("div"));
@@ -180,10 +155,10 @@ describe("component", () => {
     expect(cleanup).toHaveBeenCalledTimes(1);
   });
 
-  test("component().view(render) should stop effects once its root is removed.", async () => {
+  test("reactive().view(render) should stop effects once its root is removed.", async () => {
     const effect = vi.fn((d) => d.count);
     let scope;
-    const node = component()
+    const node = reactive()
       .state("count", 0)
       .effect(effect)
       .view((d) => ((scope = d), document.createElement("div")));
@@ -201,9 +176,9 @@ describe("component", () => {
     expect(effect).toHaveBeenCalledTimes(2); // No longer tracked.
   });
 
-  test("component().view(render) should not dispose a node that was never mounted.", async () => {
+  test("reactive().view(render) should not dispose a node that was never mounted.", async () => {
     const cleanup = vi.fn();
-    component()
+    reactive()
       .effect(() => cleanup)
       .view(() => document.createElement("div"));
 
@@ -219,9 +194,7 @@ describe("component", () => {
 
 describe("track", () => {
   test("track(fn) should run immediately and re-run on change.", async () => {
-    const d = component()
-      .state("count", 0)
-      .view((d) => d);
+    const d = reactive().state("count", 0).join();
     const el = document.createElement("div");
     const update = vi.fn(() => (el.textContent = d.count));
 
@@ -235,9 +208,7 @@ describe("track", () => {
   });
 
   test("track(fn) should keep updating a node that is mounted later.", async () => {
-    const d = component()
-      .state("count", 0)
-      .view((d) => d);
+    const d = reactive().state("count", 0).join();
     const el = document.createElement("div");
     track(() => (el.textContent = d.count));
 
@@ -251,9 +222,7 @@ describe("track", () => {
   });
 
   test("track(fn) should keep updating when the effect returns a fragment.", async () => {
-    const d = component()
-      .state("count", 0)
-      .view((d) => d);
+    const d = reactive().state("count", 0).join();
     const host = document.createElement("div");
     document.body.append(host);
 
@@ -273,10 +242,7 @@ describe("track", () => {
 
   test("track(fn) should report and stop rather than hang on mutually writing effects.", async () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
-    const d = component()
-      .state("a", 0)
-      .state("b", 0)
-      .view((d) => d);
+    const d = reactive().state("a", 0).state("b", 0).join();
     track(() => (d.b = d.a + 1));
     track(() => (d.a = d.b + 1));
 
@@ -289,15 +255,15 @@ describe("track", () => {
 });
 
 describe("composition", () => {
-  // The documented pattern: a reusable component is a function returning the chain, so
+  // The documented pattern: a reusable reactive is a function returning the chain, so
   // each call gets its own state and composes by plain interpolation.
   function Counter({initial = 0} = {}) {
-    return component()
+    return reactive()
       .state("count", initial)
       .view((d) => html`<button ${{onclick: () => d.count++}}>${() => d.count}</button>`);
   }
 
-  test("a component should interpolate into another template.", () => {
+  test("a reactive should interpolate into another template.", () => {
     const node = html`<div>${Counter({initial: 5})}</div>`;
     expect(node.querySelector("button").textContent).toBe("5");
   });
@@ -312,7 +278,7 @@ describe("composition", () => {
     expect(second.textContent).toBe("10");
   });
 
-  test("a stateless component should need no component().", () => {
+  test("a stateless reactive should need no reactive().", () => {
     const Toggle = ({label}) => html`<button>${label}</button>`;
     expect(html`<div>${Toggle({label: "hi"})}</div>`.textContent).toBe("hi");
   });
@@ -321,7 +287,7 @@ describe("composition", () => {
     const Label = ({text}) => html`<span>${text}</span>`;
 
     let scope;
-    const node = component()
+    const node = reactive()
       .state("theme", "light")
       .view((d) => ((scope = d), html`<div>${Label({text: () => d.theme})}</div>`));
 
@@ -329,5 +295,111 @@ describe("composition", () => {
     scope.theme = "dark";
     await sleep(0);
     expect(node.textContent).toBe("dark");
+  });
+});
+
+describe("reactive().join()", () => {
+  test("should return a usable scope with no DOM involved.", () => {
+    const d = reactive()
+      .state("count", 1)
+      .computed("double", (s) => s.count * 2)
+      .join();
+    expect(d.count).toBe(1);
+    expect(d.double).toBe(2);
+  });
+
+  test("should be idempotent, returning the same scope.", () => {
+    const rx = reactive().state("count", 0);
+    expect(rx.join()).toBe(rx.join());
+  });
+
+  // Calling join() twice used to run every effect again and make each cleanup run four
+  // times over two joins.
+  test("should run effects once however often it is called.", () => {
+    const effect = vi.fn();
+    const rx = reactive().state("count", 0).effect(effect);
+    rx.join();
+    rx.join();
+    rx.join();
+    expect(effect).toHaveBeenCalledTimes(1);
+  });
+
+  test("should let view build on an existing join without re-running effects.", () => {
+    const effect = vi.fn();
+    const rx = reactive().state("count", 0).effect(effect);
+    const d = rx.join();
+    const node = rx.view((scope) => html`<b>${() => scope.count}</b>`);
+
+    expect(effect).toHaveBeenCalledTimes(1);
+    expect(node.textContent).toBe("0");
+    d.count = 5;
+    expect(node.textContent).toBe("0"); // Not flushed yet.
+  });
+
+  // A scope shared by several views is what join() exists for.
+  test("should support a store shared by separate views.", async () => {
+    const store = reactive().state("theme", "light").join();
+    const first = html`<i>${() => store.theme}</i>`;
+    const second = html`<u>${() => store.theme}</u>`;
+
+    expect(first.textContent).toBe("light");
+    expect(second.textContent).toBe("light");
+
+    store.theme = "dark";
+    await sleep(0);
+    expect(first.textContent).toBe("dark");
+    expect(second.textContent).toBe("dark");
+  });
+});
+
+describe("reactive().dispose()", () => {
+  test("should run effect cleanups exactly once.", () => {
+    const cleanup = vi.fn();
+    const rx = reactive()
+      .state("n", 0)
+      .effect(() => cleanup);
+    rx.join();
+
+    expect(cleanup).toHaveBeenCalledTimes(0);
+    rx.dispose();
+    rx.dispose();
+    expect(cleanup).toHaveBeenCalledTimes(1);
+  });
+
+  test("should stop effects from firing afterwards.", async () => {
+    const effect = vi.fn((s) => s.n);
+    const rx = reactive().state("n", 0).effect(effect);
+    const d = rx.join();
+
+    d.n = 1;
+    await sleep(0);
+    expect(effect).toHaveBeenCalledTimes(2);
+
+    rx.dispose();
+    d.n = 2;
+    await sleep(0);
+    expect(effect).toHaveBeenCalledTimes(2);
+  });
+
+  test("should stop bindings rendered by view.", async () => {
+    const rx = reactive().state("n", 0);
+    const node = rx.view((d) => html`<b>${() => d.n}</b>`);
+    const d = rx.join();
+
+    d.n = 1;
+    await sleep(0);
+    expect(node.textContent).toBe("1");
+
+    rx.dispose();
+    d.n = 2;
+    await sleep(0);
+    expect(node.textContent).toBe("1");
+  });
+
+  test("should leave dispose usable as a state name.", () => {
+    const d = reactive().state("dispose", 1).state("join", 2).state("view", 3).join();
+    expect(d.dispose).toBe(1);
+    expect(d.join).toBe(2);
+    expect(d.view).toBe(3);
   });
 });

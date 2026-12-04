@@ -1,5 +1,5 @@
 import {describe, expect, test, vi} from "vitest";
-import {component, html, svg} from "../src/index.js";
+import {reactive, html, svg} from "../src/index.js";
 import {sleep} from "./sleep.js";
 
 // Renders a view and hands back both the node and its scope, so a test can write state
@@ -17,7 +17,7 @@ const text = (node) => node.textContent.replace(/\s+/g, " ").trim();
 describe("reactive attributes", () => {
   test("should update an attribute when its state changes.", async () => {
     const [node, d] = mount((capture) =>
-      component()
+      reactive()
         .state("name", "John")
         .view((d) => (capture(d), html`<div ${{id: () => d.name}} />`)),
     );
@@ -30,7 +30,7 @@ describe("reactive attributes", () => {
 
   test("should update a property binding.", async () => {
     const [node, d] = mount((capture) =>
-      component()
+      reactive()
         .state("on", false)
         .view((d) => (capture(d), html`<input ${{type: "checkbox", checked: () => d.on}} />`)),
     );
@@ -43,7 +43,7 @@ describe("reactive attributes", () => {
 
   test("should update a style binding.", async () => {
     const [node, d] = mount((capture) =>
-      component()
+      reactive()
         .state("color", "red")
         .view((d) => (capture(d), html`<div ${{style_color: () => d.color}} />`)),
     );
@@ -57,7 +57,7 @@ describe("reactive attributes", () => {
   test("should not re-apply an attribute when the value is unchanged.", async () => {
     const binding = vi.fn((d) => d.name);
     const [, d] = mount((capture) =>
-      component()
+      reactive()
         .state("name", "John")
         .view((d) => (capture(d), html`<div ${{id: () => binding(d)}} />`)),
     );
@@ -72,7 +72,7 @@ describe("reactive attributes", () => {
 describe("reactive text", () => {
   test("should update a marker embedded in surrounding text.", async () => {
     const [node, d] = mount((capture) =>
-      component()
+      reactive()
         .state("count", 0)
         .view((d) => (capture(d), html`<span>Count: ${() => d.count} items</span>`)),
     );
@@ -85,7 +85,7 @@ describe("reactive text", () => {
 
   test("should update two markers in one text node independently.", async () => {
     const [node, d] = mount((capture) =>
-      component()
+      reactive()
         .state("a", 1)
         .state("b", 2)
         .view((d) => (capture(d), html`<p>${() => d.a} and ${() => d.b}</p>`)),
@@ -102,7 +102,7 @@ describe("reactive text", () => {
 
   test("should swap a node for nothing and keep sibling order.", async () => {
     const [node, d] = mount((capture) =>
-      component()
+      reactive()
         .state("show", true)
         .view((d) => (capture(d), html`<div><i>a</i>${() => (d.show ? html`<b>x</b>` : null)}<u>z</u></div>`)),
     );
@@ -118,7 +118,7 @@ describe("reactive text", () => {
 
   test("should update a list of nodes as it grows and shrinks.", async () => {
     const [node, d] = mount((capture) =>
-      component()
+      reactive()
         .state("items", [1, 2])
         .view((d) => (capture(d), html`<div>${() => d.items.map((i) => html`<span>${i}</span>`)}</div>`)),
     );
@@ -134,12 +134,24 @@ describe("reactive text", () => {
     await sleep(0);
     expect(text(node)).toBe("");
   });
+
+  // The anchor a binding re-renders against is an implementation detail, so it must not
+  // show the internal marker in the rendered markup.
+  test("should not leave the marker text in the anchor it keeps.", () => {
+    const [node] = mount((capture) =>
+      reactive()
+        .state("count", 0)
+        .view((d) => (capture(d), html`<span>${() => d.count}</span>`)),
+    );
+
+    expect(node.outerHTML).toBe("<span>0<!----></span>");
+  });
 });
 
 describe("reactive data joins", () => {
   test("should re-join when the data changes.", async () => {
     const [node, d] = mount((capture) =>
-      component()
+      reactive()
         .state("items", ["a", "b"])
         .view(
           (d) => (
@@ -164,7 +176,7 @@ describe("reactive data joins", () => {
 
   test("should render nothing for an empty array and recover when refilled.", async () => {
     const [node, d] = mount((capture) =>
-      component()
+      reactive()
         .state("items", [1, 2])
         .view(
           (d) => (
@@ -187,7 +199,7 @@ describe("reactive data joins", () => {
 
   test("should keep the join in place among its siblings.", async () => {
     const [node, d] = mount((capture) =>
-      component()
+      reactive()
         .state("items", [1])
         .view((d) => (capture(d), html`<div><i>a</i><b ${{data: () => d.items}}></b><u>z</u></div>`)),
     );
@@ -204,7 +216,7 @@ describe("reactive data joins", () => {
   // A callback taking the datum can read state too, so each datum updates on its own.
   test("should update a data callback that also reads state.", async () => {
     const [node, d] = mount((capture) =>
-      component()
+      reactive()
         .state("scale", 1)
         .view((d) => (capture(d), svg`<svg><circle ${{data: [1, 2, 3], r: (v) => v * d.scale}}></circle></svg>`)),
     );
@@ -218,7 +230,7 @@ describe("reactive data joins", () => {
 
   test("should support a nested join whose data comes from the outer datum.", async () => {
     const [node, d] = mount((capture) =>
-      component()
+      reactive()
         .state("rows", [2, 3])
         .view(
           (d) => (
@@ -249,7 +261,7 @@ describe("reactive data joins", () => {
   test("should stop updating clones a re-join has replaced.", async () => {
     const binding = vi.fn((v) => v);
     const [, d] = mount((capture) =>
-      component()
+      reactive()
         .state("items", [1, 2, 3])
         .state("tick", 0)
         .view(
@@ -280,7 +292,7 @@ describe("reactive data joins", () => {
 describe("reactive events", () => {
   test("should let a listener drive a bound value.", async () => {
     const [node] = mount((capture) =>
-      component()
+      reactive()
         .state("count", 0)
         .view((d) => (capture(d), html`<button ${{onclick: () => d.count++}}>${() => d.count}</button>`)),
     );
@@ -298,7 +310,7 @@ describe("reactive events", () => {
   test("should fire a listener once per click after state changes.", async () => {
     const click = vi.fn();
     const [node, d] = mount((capture) =>
-      component()
+      reactive()
         .state("count", 0)
         .view((d) => (capture(d), html`<button ${{onclick: click, title: () => d.count}} />`)),
     );

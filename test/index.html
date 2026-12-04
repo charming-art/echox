@@ -34,10 +34,10 @@
     <div id="app"></div>
 
     <script type="module">
-      import {component, html, svg} from "../src/index.js";
+      import {reactive, html, svg} from "../src/index.js";
 
       function Counter({initial = 0} = {}) {
-        return component()
+        return reactive()
           .state("count", initial)
           .computed("double", (d) => d.count * 2)
           .effect((d) => console.log("count:", d.count))
@@ -53,7 +53,7 @@
       }
 
       function Todo() {
-        return component()
+        return reactive()
           .state("items", [{text: "Learn EchoX", done: false}])
           .state("draft", "")
           .computed("left", (d) => d.items.filter((item) => !item.done).length)
@@ -96,7 +96,7 @@
       }
 
       function Chart() {
-        return component()
+        return reactive()
           .state("values", [20, 45, 30, 60])
           .view(
             (d) =>

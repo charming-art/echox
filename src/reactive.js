@@ -1,4 +1,4 @@
-import {own, read, track, update, written} from "./track.js";
+import {clear, nest, read, run, track, update, written} from "./track.js";
 
 const TYPE_FRAGMENT = 11;
 
@@ -11,13 +11,17 @@ const views = [];
 
 let observer = null;
 
-// A lazy builder. State, computed and effect definitions are collected, then view
-// materializes the scope, runs the effects and renders the DOM. Because the builder and
-// the scope are separate objects, method names are never reserved as state names.
-class Component {
+// A lazy builder. State, computed and effect definitions are collected, then join
+// materializes the scope and runs the effects, and view renders the DOM. Because the
+// builder and the scope are separate objects, method names are never reserved as state
+// names, and teardown can live on the builder.
+class Reactive {
   constructor() {
     this._defs = new Map();
     this._effects = [];
+    this._scope = null;
+    this._owner = null;
+    this._cleanups = [];
   }
   state(key, value) {
     this._defs.set(key, {key, value, define: null});
@@ -31,34 +35,40 @@ class Component {
     this._effects.push(define);
     return this;
   }
-  view(render) {
-    const scope = materialize(this._defs);
-    const cleanups = [];
-    let node;
+  // Materializes the scope and runs the effects, after every definition is registered so
+  // declaration order does not matter. Idempotent, so view can build on it.
+  join() {
+    if (this._scope !== null) return this._scope;
 
-    // Effects run after every definition is registered, so order does not matter. own
-    // also collects the bindings render creates, so disposing the view stops those too.
-    const untrackAll = own(() => {
+    const scope = (this._scope = materialize(this._defs));
+    this._owner = nest();
+
+    run(this._owner, () => {
       for (const define of this._effects) {
         let cleanup;
         track(() => {
           if (isFunction(cleanup)) cleanup();
           cleanup = define(scope);
         });
-        cleanups.push(() => isFunction(cleanup) && cleanup());
+        this._cleanups.push(() => isFunction(cleanup) && cleanup());
       }
-      node = render(scope);
     });
 
-    if (node?.nodeType) {
-      observe(node, () => {
-        untrackAll();
-        for (const cleanup of cleanups) cleanup();
-        cleanups.length = 0;
-      });
-    }
-
+    return scope;
+  }
+  // Renders the DOM and returns it. The node owns the lifetime: once it has been added to
+  // the document and later removed, the scope is disposed.
+  view(render) {
+    const scope = this.join();
+    let node;
+    run(this._owner, () => (node = render(scope)));
+    if (node?.nodeType) observe(node, () => this.dispose());
     return node;
+  }
+  dispose() {
+    if (this._owner !== null) clear(this._owner);
+    for (const cleanup of this._cleanups) cleanup();
+    this._cleanups.length = 0;
   }
 }
 
@@ -121,6 +131,6 @@ function isConnected(node) {
   return node.isConnected;
 }
 
-export default function component() {
-  return new Component();
+export default function reactive() {
+  return new Reactive();
 }
