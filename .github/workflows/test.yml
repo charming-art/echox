@@ -14,8 +14,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "20"
-      - run: npm install -g pnpm
-      - run: pnpm install --frozen-lockfile 
+      # Pinned to the major that wrote pnpm-lock.yaml. Unpinned, CI installs pnpm 10,
+      # which fails --frozen-lockfile with ERR_PNPM_IGNORED_BUILDS over esbuild's build
+      # script before any test runs.
+      - run: npm install -g pnpm@9
+      - run: pnpm install --frozen-lockfile
       - run: pnpm test
       - run: pnpm prepublishOnly
       - run: pnpm docs:build
