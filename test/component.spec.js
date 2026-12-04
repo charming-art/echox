@@ -1,6 +1,5 @@
 import {describe, expect, test, vi} from "vitest";
-import component from "../src/component.js";
-import {track} from "../src/track.js";
+import {component, html, track} from "../src/index.js";
 import {sleep} from "./sleep.js";
 
 describe("component", () => {
@@ -286,5 +285,49 @@ describe("track", () => {
     expect(error).toHaveBeenCalledWith(expect.stringContaining("circular dependency"));
 
     error.mockRestore();
+  });
+});
+
+describe("composition", () => {
+  // The documented pattern: a reusable component is a function returning the chain, so
+  // each call gets its own state and composes by plain interpolation.
+  function Counter({initial = 0} = {}) {
+    return component()
+      .state("count", initial)
+      .view((d) => html`<button ${{onclick: () => d.count++}}>${() => d.count}</button>`);
+  }
+
+  test("a component should interpolate into another template.", () => {
+    const node = html`<div>${Counter({initial: 5})}</div>`;
+    expect(node.querySelector("button").textContent).toBe("5");
+  });
+
+  test("two instances should hold independent state.", async () => {
+    const node = html`<div>${Counter({initial: 0})}${Counter({initial: 10})}</div>`;
+    const [first, second] = node.querySelectorAll("button");
+
+    first.click();
+    await sleep(0);
+    expect(first.textContent).toBe("1");
+    expect(second.textContent).toBe("10");
+  });
+
+  test("a stateless component should need no component().", () => {
+    const Toggle = ({label}) => html`<button>${label}</button>`;
+    expect(html`<div>${Toggle({label: "hi"})}</div>`.textContent).toBe("hi");
+  });
+
+  test("a child should track a parent's state through a prop getter.", async () => {
+    const Label = ({text}) => html`<span>${text}</span>`;
+
+    let scope;
+    const node = component()
+      .state("theme", "light")
+      .view((d) => ((scope = d), html`<div>${Label({text: () => d.theme})}</div>`));
+
+    expect(node.textContent).toBe("light");
+    scope.theme = "dark";
+    await sleep(0);
+    expect(node.textContent).toBe("dark");
   });
 });
