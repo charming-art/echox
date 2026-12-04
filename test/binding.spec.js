@@ -116,6 +116,24 @@ describe("reactive text", () => {
     expect(tags(node)).toEqual(["i", "b", "u"]);
   });
 
+  // Inserting a fragment empties it, so the binding used to hold a fragment it could not
+  // remove, and the next update died inside the flush microtask.
+  test("should keep updating a child that returns several roots.", async () => {
+    const d = reactive().state("n", 0).scope();
+    const node = html`<div>${() => html`<i>${d.n}</i><u>${d.n}</u>`}</div>`;
+
+    expect(text(node)).toBe("00");
+
+    d.n = 1;
+    await sleep(0);
+    expect(node.querySelectorAll("i")).toHaveLength(1);
+    expect(text(node)).toBe("11");
+
+    d.n = 2;
+    await sleep(0);
+    expect(text(node)).toBe("22");
+  });
+
   test("should update a list of nodes as it grows and shrinks.", async () => {
     const [node, d] = mount((capture) =>
       reactive()

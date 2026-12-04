@@ -5,6 +5,8 @@ const TYPE_ELEMENT = 1;
 
 const TYPE_COMMENT = 8;
 
+const TYPE_FRAGMENT = 11;
+
 // Markers are terminated on both sides, so an interpolation sitting next to a digit or
 // another marker cannot merge with it.
 const MARKER = /^::(\d+)::$/;
@@ -209,8 +211,15 @@ function normalize(value, context, node, fresh) {
     const called = isFunction(child);
     const resolved = called ? call(child, context, node) : child;
     if (isFalsy(resolved)) continue;
-    if (!isNode(resolved)) nodes.push(document.createTextNode(String(resolved)));
-    else nodes.push(fresh || called || context === null ? resolved : resolved.cloneNode(true));
+    if (!isNode(resolved)) {
+      nodes.push(document.createTextNode(String(resolved)));
+      continue;
+    }
+    const owned = fresh || called || context === null ? resolved : resolved.cloneNode(true);
+    // Inserting a fragment empties it, so hold its children instead. Holding the fragment
+    // left the binding with nothing it could remove on the next pass.
+    if (owned.nodeType === TYPE_FRAGMENT) nodes.push(...owned.childNodes);
+    else nodes.push(owned);
   }
   return nodes;
 }
