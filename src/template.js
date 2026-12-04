@@ -169,18 +169,16 @@ function applyChildren(site, values, context) {
 
   // The comment marker stays as an anchor so the binding can re-render in place.
   let nodes = [];
-  const effect = () => {
+  const live = track(() => {
     const next = normalize(call(value, context, anchor), context, anchor);
     for (const node of nodes) node.remove();
     anchor.before(...next);
     nodes = next;
-    return next[0];
-  };
-  track(effect);
+  });
 
   // With no dependencies this can never re-render, so the anchor is not needed and the
   // result is exactly what a static interpolation produces.
-  if (effect._states.size === 0) anchor.remove();
+  if (!live) anchor.remove();
 }
 
 function normalize(value, context, node) {
@@ -209,7 +207,7 @@ function applyJoin(site, values, context) {
   const scope = nest();
   let clones = [];
 
-  const effect = () => {
+  const live = track(() => {
     const data = dataOf(site, context, anchor);
     clear(scope);
     for (const clone of clones) clone.remove();
@@ -226,11 +224,9 @@ function applyJoin(site, values, context) {
       }
       anchor.before(fragment);
     });
-    return clones[0];
-  };
-  track(effect);
+  });
 
-  if (effect._states.size === 0) anchor.remove();
+  if (!live) anchor.remove();
 }
 
 function dataOf(site, context, node) {

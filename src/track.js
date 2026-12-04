@@ -13,6 +13,8 @@ let owner = null; // The owner collecting new effects, if any.
 
 let updates = null; // States changed since the last flush, or null when none are pending.
 
+// Runs effect, recording the state it reads. Returns whether it ended up with any
+// dependencies, which tells a caller whether this binding can ever re-run.
 export function track(effect) {
   // Drop the previous dependencies, or an effect would keep re-running for a state that
   // a conditional branch no longer reads.
@@ -20,9 +22,8 @@ export function track(effect) {
 
   const previous = active;
   const current = (active = {getters: new Set(), setters: new Set()});
-  let value;
   try {
-    value = effect();
+    effect();
   } finally {
     active = previous;
   }
@@ -39,7 +40,7 @@ export function track(effect) {
   // An effect with no dependencies can never re-run, so no owner needs to hold it.
   if (tracked) owner?.effects.push(effect);
 
-  return value;
+  return tracked;
 }
 
 export function read(state) {
