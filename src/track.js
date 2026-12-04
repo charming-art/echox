@@ -110,6 +110,17 @@ export function untrack(effect) {
   effect._states = null;
 }
 
+// Untracks an effect and takes it off its owner, for one the engine is throwing away
+// rather than disposing with its region: left on the owner, a half-made effect the next
+// attempt replaces would sit there dead until the whole owner is cleared.
+export function discard(effect) {
+  untrack(effect);
+  const effects = effect._owner?.effects;
+  const index = effects === undefined ? -1 : effects.indexOf(effect);
+  if (index >= 0) effects.splice(index, 1);
+  effect._owner = undefined;
+}
+
 // Runs callback without recording what it reads, for work that must happen during an
 // effect without becoming one of its dependencies.
 export function untracked(callback) {

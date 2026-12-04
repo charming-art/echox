@@ -1,4 +1,4 @@
-import {derive, detach, nest, onCleanup, read, run, track, untrack, untracked, update} from "./track.js";
+import {derive, detach, discard, nest, onCleanup, read, run, track, untracked, update} from "./track.js";
 
 const UNSET = Symbol("unset");
 
@@ -146,7 +146,7 @@ function resolve(scope, state, owner) {
     // and the sentinel put back, so the next read runs the define again. Keeping the
     // cleared value answered undefined for every later read, long after whatever the
     // define tripped over was gone.
-    untrack(recompute);
+    discard(recompute);
     state.value = UNSET;
     throw error;
   }

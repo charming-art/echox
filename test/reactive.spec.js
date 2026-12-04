@@ -364,6 +364,21 @@ describe("reactive", () => {
     error.mockRestore();
   });
 
+  test("reactive().computed(key, fn) should leave nothing behind when a define throws.", () => {
+    // The half-made effect was untracked but left on the owner, and since the key is put
+    // back to unresolved, every later failed read added another dead closure to it.
+    const r = reactive()
+      .state("a", 1)
+      .computed("b", (d) => {
+        if (d.a) throw new Error("boom");
+        return 0;
+      });
+    const d = r.scope();
+
+    for (let i = 0; i < 5; i++) expect(() => d.b).toThrow(/boom/);
+    expect(r._owner.effects).toHaveLength(0);
+  });
+
   test("reactive() should reject a write to a computed key.", () => {
     const d = reactive()
       .state("a", 1)
