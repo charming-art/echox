@@ -301,6 +301,18 @@ describe("template parsing", () => {
     expect(() => html`<title>${"x"}</title>`).toThrow(/<title>/);
   });
 
+  // Outside foreign content the parser ignores the slash on a non-void element, so the
+  // element swallows the rest of the markup. Reading it as closed turned a clear error
+  // into a <textarea> whose value was the remaining markup, interpolation dropped.
+  test("should reject interpolating after a self-closing raw-text tag in HTML.", () => {
+    expect(
+      () =>
+        html`<div><textarea /></div>
+          <p>${"x"}</p>`,
+    ).toThrow(/<textarea>/);
+    expect(() => html`<div><title /><i ${{id: "a"}}></i></div>`).toThrow(/<title>/);
+  });
+
   // A "<" with no name after it is text, but it used to leave the scanner inside a tag,
   // so a later interpolation was emitted as an attribute marker and rendered as "::1::".
   test("should treat a bare < in text as text.", () => {
@@ -315,8 +327,15 @@ describe("template parsing", () => {
     expect(node.querySelector("b").textContent).toBe("x");
   });
 
-  test("should still reject a marker whose terminator is missing.", () => {
-    expect(() => html`<div><!--::1--></div>`).toThrow(/malformed interpolation/);
+  test("should reject something shaped like a marker with more after it.", () => {
+    expect(() => html`<div><!--::1:: and more--></div>`).toThrow(/malformed interpolation/);
+  });
+
+  // Reporting anything that opened with "::" and a digit rejected ordinary comments: a
+  // marker of ours always carries its terminator, so only that shape is worth reporting.
+  test("should leave a comment that only looks like a marker alone.", () => {
+    expect(html`<p><!--::1 of 3--></p>`.innerHTML).toBe("<!--::1 of 3-->");
+    expect(html`<p><!--::1--></p>`.innerHTML).toBe("<!--::1-->");
   });
 
   test("should not treat a > inside an attribute value as the end of a tag.", () => {
