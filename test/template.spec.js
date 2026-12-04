@@ -256,6 +256,22 @@ describe("template parsing", () => {
     expect(node.className).toBe("b");
   });
 
+  // Inside <svg> the markup is foreign content, where <title> is an ordinary element
+  // rather than raw text, so a marker in one was rejected for no reason.
+  test("should allow a child of an SVG title, which is not raw text.", () => {
+    const node = svg`<g><title>${"hello"}</title></g>`;
+    const title = node.querySelector("title");
+    expect(title.textContent).toBe("hello");
+    expect(title.namespaceURI).toBe("http://www.w3.org/2000/svg");
+  });
+
+  // A self-closing raw-text tag has no content to close, so the scanner stayed in raw
+  // text for the rest of the template and swallowed every marker after it.
+  test("should not read a self-closing tag as opening raw text.", () => {
+    const node = svg`<g><title /><circle ${{r: 1}} /></g>`;
+    expect(node.querySelector("circle").getAttribute("r")).toBe("1");
+  });
+
   // A non-object in a tag used to be dropped without a word, unlike every other misuse.
   test("should reject a non-object interpolation in a tag.", () => {
     expect(() => html`<div ${"oops"} />`).toThrow(/object of attributes/);
@@ -282,6 +298,7 @@ describe("template parsing", () => {
         </style>`,
     ).toThrow(/<style>/);
     expect(() => html`<textarea>${"x"}</textarea>`).toThrow(/<textarea>/);
+    expect(() => html`<title>${"x"}</title>`).toThrow(/<title>/);
   });
 
   // A "<" with no name after it is text, but it used to leave the scanner inside a tag,

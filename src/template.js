@@ -17,6 +17,10 @@ const MALFORMED = /^::\d/;
 // Elements whose content the parser treats as raw text, where a marker cannot be placed.
 const RAW_TEXT = new Set(["script", "style", "textarea", "title"]);
 
+// Inside <svg> the markup is foreign content, where <title> and <textarea> are ordinary
+// elements: a marker in an SVG <title> is a child like any other, not raw text.
+export const RAW_TEXT_SVG = new Set(["script", "style"]);
+
 const SPACE = /\s/;
 
 const ATTRIBUTE_VALUE = "echox: cannot interpolate an attribute value; interpolate the whole attribute object";
@@ -31,7 +35,7 @@ const isFalsy = (value) => value === null || value === undefined || value === fa
 
 const isOptions = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 
-export default function template(parse) {
+export default function template(parse, rawText = RAW_TEXT) {
   // Parsing is the expensive step, and a tagged template passes the identical strings
   // array on every evaluation of the same literal site, so parse once and clone per
   // render. One cache per tag: the strings alone do not say which parse produced the
@@ -40,7 +44,7 @@ export default function template(parse) {
 
   return function (strings, ...values) {
     let content = cache.get(strings);
-    if (content === undefined) cache.set(strings, (content = parse(markup(strings))));
+    if (content === undefined) cache.set(strings, (content = parse(markup(strings, rawText))));
     const root = content.cloneNode(true);
     hydrate(root, values, null);
     return postprocess(root);
@@ -50,7 +54,7 @@ export default function template(parse) {
 // Builds the marker string, placing each interpolation as an attribute name when it sits
 // inside a tag and as a comment node otherwise. Comments let the parser split surrounding
 // text, so markers mixed into text — and several in one text node — both work.
-function markup(strings) {
+function markup(strings, rawText) {
   const state = {
     inTag: false,
     closing: false,
@@ -63,7 +67,7 @@ function markup(strings) {
   };
   let markup = "";
   for (let i = 0; i < strings.length; i++) {
-    scan(strings[i], state);
+    scan(strings[i], state, rawText);
     markup += strings[i];
     if (i === strings.length - 1) break;
     if (state.raw) throw new Error(`echox: cannot interpolate inside <${state.raw}>`);
@@ -84,7 +88,7 @@ function markup(strings) {
 
 // Tracks tag, quote and raw-text state so a ">" inside an attribute value does not read
 // as the end of a tag.
-function scan(string, state) {
+function scan(string, state, rawText) {
   let i = 0;
   while (i < string.length) {
     if (state.raw) {
@@ -115,7 +119,13 @@ function scan(string, state) {
         state.inTag = false;
         state.equals = false;
         state.value = false;
-        if (!state.closing && RAW_TEXT.has(state.tag)) state.raw = state.tag;
+        // A tag that closes itself has no content, so it opens no raw-text region: a
+        // self-closing <title /> used to trap the scanner in raw text for the rest of the
+        // template, swallowing every marker after it.
+        let j = i - 1;
+        while (j >= 0 && SPACE.test(string[j])) j--;
+        const closed = state.closing || string[j] === "/";
+        if (!closed && rawText.has(state.tag)) state.raw = state.tag;
       } else if (SPACE.test(character)) {
         // Whitespace is allowed between "=" and the value, so it ends a value only once
         // one has started; otherwise class= ${x} read as a bare attribute name and the
