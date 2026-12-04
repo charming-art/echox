@@ -1,0 +1,199 @@
+import {set} from "./attr.js";
+
+const TYPE_ELEMENT = 1;
+
+const TYPE_COMMENT = 8;
+
+// Markers are terminated on both sides, so an interpolation sitting next to a digit or
+// another marker cannot merge with it.
+const MARKER = /^::(\d+)::$/;
+
+// Elements whose content the parser treats as raw text, where a marker cannot be placed.
+const RAW_TEXT = new Set(["script", "style", "textarea", "title"]);
+
+const ATTRIBUTE_VALUE = "echox: cannot interpolate an attribute value; interpolate the whole attribute object";
+
+// Parsing is the expensive step, and a tagged template passes the identical strings array
+// on every evaluation of the same literal site, so parse once and clone per render.
+const cache = new WeakMap();
+
+const isFunction = (value) => typeof value === "function";
+
+const isNode = (value) => value?.nodeType !== undefined;
+
+const isFalsy = (value) => value === null || value === undefined || value === false;
+
+const isOptions = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+
+export default function template(parse) {
+  return function (strings, ...values) {
+    let content = cache.get(strings);
+    if (content === undefined) cache.set(strings, (content = parse(markup(strings))));
+    const root = content.cloneNode(true);
+    hydrate(root, values, null);
+    return postprocess(root);
+  };
+}
+
+// Builds the marker string, placing each interpolation as an attribute name when it sits
+// inside a tag and as a comment node otherwise. Comments let the parser split surrounding
+// text, so markers mixed into text — and several in one text node — both work.
+function markup(strings) {
+  const state = {inTag: false, closing: false, quote: null, raw: null, tag: ""};
+  let markup = "";
+  for (let i = 0; i < strings.length; i++) {
+    scan(strings[i], state);
+    markup += strings[i];
+    if (i === strings.length - 1) break;
+    if (state.raw) throw new Error(`echox: cannot interpolate inside <${state.raw}>`);
+    if (state.quote) throw new Error(ATTRIBUTE_VALUE);
+    if (!state.inTag) markup += `<!--::${i + 1}::-->`;
+    else if (/=\s*$/.test(markup)) throw new Error(ATTRIBUTE_VALUE);
+    else markup += ` ::${i + 1}:: `;
+  }
+  return markup;
+}
+
+// Tracks tag, quote and raw-text state so a ">" inside an attribute value does not read
+// as the end of a tag.
+function scan(string, state) {
+  let i = 0;
+  while (i < string.length) {
+    if (state.raw) {
+      const close = string.toLowerCase().indexOf(`</${state.raw}`, i);
+      if (close < 0) return;
+      state.raw = null;
+      i = close + 2;
+      continue;
+    }
+    const character = string[i];
+    if (state.quote) {
+      if (character === state.quote) state.quote = null;
+    } else if (state.inTag) {
+      if (character === '"' || character === "'") state.quote = character;
+      else if (character === ">") {
+        state.inTag = false;
+        if (!state.closing && RAW_TEXT.has(state.tag)) state.raw = state.tag;
+      }
+    } else if (character === "<") {
+      const open = /^<(\/?)([a-zA-Z][^\s/>]*)?/.exec(string.slice(i));
+      state.inTag = true;
+      state.closing = open?.[1] === "/";
+      state.tag = (open?.[2] ?? "").toLowerCase();
+      i += open === null ? 1 : open[0].length;
+      continue;
+    }
+    i++;
+  }
+}
+
+// Collects every dynamic site before touching the DOM, then applies them. A data join is
+// not descended into, because its subtree is instantiated once per datum from the
+// blueprint instead.
+function hydrate(root, values, context) {
+  const sites = [];
+  collect(root, values, sites);
+  for (const site of sites) {
+    if (site.comment) applyChildren(site, values, context);
+    else if (site.join) applyJoin(site, values, context);
+    else applyAttributes(site.node, site.attrs, context);
+  }
+}
+
+function collect(node, values, sites) {
+  for (const child of node.childNodes) {
+    const site = siteOf(child, values);
+    if (site !== null) sites.push(site);
+    if (site === null || !site.join) collect(child, values, sites);
+  }
+}
+
+function siteOf(node, values) {
+  if (node.nodeType === TYPE_COMMENT) {
+    const index = indexOf(node.data);
+    return index === null ? null : {node, comment: true, index};
+  }
+  if (node.nodeType !== TYPE_ELEMENT) return null;
+
+  // Merge every marker object on this element before applying any of them, so a data
+  // join never clones a node whose other attributes are still pending.
+  let options = null;
+  for (const name of node.getAttributeNames()) {
+    const index = indexOf(name);
+    if (index === null) continue;
+    node.removeAttribute(name);
+    const value = values[index];
+    if (isOptions(value)) options = Object.assign(options ?? {}, value);
+  }
+  if (options === null) return null;
+
+  const {data, ...attrs} = options;
+  return {node, comment: false, join: Object.hasOwn(options, "data"), data, attrs};
+}
+
+function indexOf(string) {
+  const marker = MARKER.exec(string.trim());
+  if (marker !== null) return +marker[1] - 1;
+  if (string.trim().startsWith("::")) throw new Error(`echox: malformed interpolation "${string.trim()}"`);
+  return null;
+}
+
+function applyAttributes(node, attrs, context) {
+  for (const [key, value] of Object.entries(attrs)) {
+    if (key.startsWith("on")) set(node, key, listener(value, node, context));
+    else if (isFunction(value)) set(node, key, call(value, context, node));
+    else set(node, key, value);
+  }
+}
+
+// Every callback gets the same d3-style signature, with the datum fields left undefined
+// outside a data join.
+function call(value, context, node) {
+  return value(context?.[0], context?.[1], context?.[2], node);
+}
+
+function listener(value, node, context) {
+  const [callback, options] = Array.isArray(value) ? value : [value];
+  if (!isFunction(callback)) return value;
+  return [(event) => callback(event, node, context?.[0], context?.[1], context?.[2]), options];
+}
+
+function applyChildren(site, values, context) {
+  const nodes = [];
+  for (const child of [values[site.index]].flat(Infinity)) {
+    const driven = isFunction(child) && context !== null;
+    const value = driven ? call(child, context, site.node) : child;
+    if (isFalsy(value)) continue;
+    if (!isNode(value)) nodes.push(new Text(String(value)));
+    // A node reaching several datums has to be cloned, or each datum would move the one.
+    else nodes.push(driven || context === null ? value : value.cloneNode(true));
+  }
+  site.node.replaceWith(...nodes);
+}
+
+function applyJoin(site, values, context) {
+  const {node, attrs} = site;
+  const data = isFunction(site.data) ? call(site.data, context, node) : site.data;
+  if (data === null || data === undefined || typeof data.length !== "number") {
+    throw new Error("echox: data must be an array");
+  }
+
+  const clones = document.createDocumentFragment();
+  for (let i = 0; i < data.length; i++) {
+    const clone = node.cloneNode(true);
+    const scoped = [data[i], i, data];
+    applyAttributes(clone, attrs, scoped);
+    hydrate(clone, values, scoped);
+    clones.append(clone);
+  }
+
+  node.replaceWith(clones);
+}
+
+// A lone node is detached from the fragment, so it does not carry a phantom parent.
+function postprocess(root) {
+  if (root.firstChild !== root.lastChild) return root;
+  const node = root.firstChild;
+  if (node !== null) root.removeChild(node);
+  return node;
+}
