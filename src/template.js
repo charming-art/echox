@@ -78,6 +78,9 @@ function markup(strings, dialect) {
     if (i === strings.length - 1) break;
     if (state.raw) throw new Error(`echox: cannot interpolate inside <${state.raw}>`);
     if (state.comment) throw new Error("echox: cannot interpolate inside a comment");
+    // A closing tag carries no attributes, so the parser drops the marker and the
+    // attribute object went with it, the only misplaced interpolation that said nothing.
+    if (state.closing && state.inTag) throw new Error(`echox: cannot interpolate in a closing tag </${state.tag}>`);
     // A marker here would be read as an attribute name, so the tag would come out named
     // after the interpolation rather than its value. Nothing is dynamic about a tag name.
     if (/<\/?$/.test(markup)) throw new Error("echox: cannot interpolate a tag name");
@@ -192,7 +195,7 @@ function collect(node, values, sites) {
 
 function siteOf(node, values) {
   if (node.nodeType === TYPE_COMMENT) {
-    const index = indexOf(node.data);
+    const index = indexOf(node.data, values.length);
     return index === null ? null : {node, comment: true, index};
   }
   if (node.nodeType !== TYPE_ELEMENT) return null;
@@ -201,7 +204,7 @@ function siteOf(node, values) {
   // join never clones a node whose other attributes are still pending.
   let options = null;
   for (const name of node.getAttributeNames()) {
-    const index = indexOf(name);
+    const index = indexOf(name, values.length);
     if (index === null) continue;
     node.removeAttribute(name);
     const value = values[index];
@@ -219,13 +222,15 @@ function siteOf(node, values) {
   return {node, comment: false, join: Object.hasOwn(options, "data"), data, attrs};
 }
 
-function indexOf(string) {
+function indexOf(string, length) {
   const trimmed = string.trim();
   const marker = MARKER.exec(trimmed);
-  if (marker !== null) return +marker[1] - 1;
-  // Only something shaped like a marker with a bad index is a mistake worth reporting. A
-  // comment of your own that happens to open with "::" is just a comment.
-  if (MALFORMED.test(trimmed)) throw new Error(`echox: malformed interpolation "${trimmed}"`);
+  const index = marker === null ? null : +marker[1];
+  if (index !== null && index >= 1 && index <= length) return index - 1;
+  // Only something shaped like a marker is a mistake worth reporting; a comment of your
+  // own that happens to open with "::" is just a comment. An index with no interpolation
+  // behind it counts: it stood for nothing, and used to delete the comment it came from.
+  if (index !== null || MALFORMED.test(trimmed)) throw new Error(`echox: malformed interpolation "${trimmed}"`);
   return null;
 }
 

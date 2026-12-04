@@ -331,6 +331,23 @@ describe("template parsing", () => {
     expect(() => html`<div><!--::1:: and more--></div>`).toThrow(/malformed interpolation/);
   });
 
+  // An index with no interpolation behind it stood for nothing, so the site was applied
+  // with undefined and silently deleted the comment it came from.
+  test("should reject a marker whose index has no interpolation.", () => {
+    expect(() => html`<p><!--::9::--></p>`).toThrow(/malformed interpolation "::9::"/);
+    expect(() => html`<p><!--::0::--></p>`).toThrow(/malformed interpolation "::0::"/);
+    expect(() => html`<p ::9::></p>`).toThrow(/malformed interpolation "::9::"/);
+    // One interpolation, so ::1:: is in range and ::2:: is not.
+    expect(() => html`<p>${"a"}<!--::2::--></p>`).toThrow(/malformed interpolation "::2::"/);
+  });
+
+  // The parser drops attributes on a closing tag, so the object went with them: the one
+  // misplaced interpolation that said nothing at all.
+  test("should reject interpolating in a closing tag.", () => {
+    expect(() => html`<p>hi</p ${{class: "a"}}>`).toThrow(/closing tag/);
+    expect(() => svg`<g>hi</g ${{class: "a"}}>`).toThrow(/closing tag/);
+  });
+
   // Reporting anything that opened with "::" and a digit rejected ordinary comments: a
   // marker of ours always carries its terminator, so only that shape is worth reporting.
   test("should leave a comment that only looks like a marker alone.", () => {
