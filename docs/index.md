@@ -108,7 +108,7 @@ declares, and a chain can be built in a loop or extended conditionally:
 ```js
 const r = reactive().state("count", 0);
 if (debug) r.computed("label", (d) => `count=${d.count}`);
-const d = r.view(render);
+const node = r.view(render);
 ```
 
 The one boundary is that declarations come before [scope](#reactive-scope) or
@@ -453,6 +453,11 @@ d.count = 3; // Logs 3 6, and only that — never 3 2 first.
 A computed whose own value never settles is a circular dependency like any other: updates
 are abandoned after a thousand passes and the reason is logged. The effects waiting on it
 keep the last value they saw rather than running on a moving one.
+
+A computed key is the define's to write, so assigning to one from outside throws: the write
+would otherwise replace the derived value with a constant and the key would quietly stop
+deriving. Write the state it derives from instead. A define that throws leaves the key
+unresolved rather than resolved to `undefined`, so the next read runs it again.
 
 ## _reactive_.**effect(_effect_)** {#reactive-effect}
 
