@@ -14,10 +14,6 @@ const RAW_TEXT = new Set(["script", "style", "textarea", "title"]);
 
 const ATTRIBUTE_VALUE = "echox: cannot interpolate an attribute value; interpolate the whole attribute object";
 
-// Parsing is the expensive step, and a tagged template passes the identical strings array
-// on every evaluation of the same literal site, so parse once and clone per render.
-const cache = new WeakMap();
-
 const isFunction = (value) => typeof value === "function";
 
 const isNode = (value) => value?.nodeType !== undefined;
@@ -27,6 +23,12 @@ const isFalsy = (value) => value === null || value === undefined || value === fa
 const isOptions = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 
 export default function template(parse) {
+  // Parsing is the expensive step, and a tagged template passes the identical strings
+  // array on every evaluation of the same literal site, so parse once and clone per
+  // render. One cache per tag: the strings alone do not say which parse produced the
+  // content, so sharing it across html and svg hands back the wrong namespace.
+  const cache = new WeakMap();
+
   return function (strings, ...values) {
     let content = cache.get(strings);
     if (content === undefined) cache.set(strings, (content = parse(markup(strings))));

@@ -233,6 +233,16 @@ describe("template parsing", () => {
     expect(node.getAttribute("title")).toBe("a>b");
   });
 
+  // The parse was cached on the strings array alone, which does not say which parse made
+  // it, so one literal site used with both tags came back in whichever namespace was
+  // parsed first.
+  test("should not share a cached parse between html and svg.", () => {
+    const render = (tag) => tag`<circle />`;
+    expect(render(svg).namespaceURI).toBe("http://www.w3.org/2000/svg");
+    expect(render(html).namespaceURI).toBe("http://www.w3.org/1999/xhtml");
+    expect(render(svg).namespaceURI).toBe("http://www.w3.org/2000/svg");
+  });
+
   test("should give each render of one literal site independent nodes.", () => {
     const render = () => html`<div><span>x</span></div>`;
     const a = render();
