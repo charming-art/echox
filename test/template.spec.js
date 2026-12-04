@@ -1,6 +1,16 @@
 import {describe, expect, test, vi} from "vitest";
 import {html, svg} from "../src/index.js";
 
+// A complete attribute map, so a test fails on an attribute that should not be there as
+// well as on one with the wrong value — the one thing a file snapshot was good at.
+const attrs = (node) => Object.fromEntries(node.getAttributeNames().map((name) => [name, node.getAttribute(name)]));
+
+const tags = (node) => Array.from(node.children, (child) => child.tagName);
+
+const texts = (root, selector) => Array.from(root.querySelectorAll(selector), (node) => node.textContent.trim());
+
+const values = (root, selector, name) => Array.from(root.querySelectorAll(selector), (node) => node.getAttribute(name));
+
 describe("template events", () => {
   test("should add a listener, passing the event and node.", () => {
     const click = vi.fn();
@@ -20,10 +30,87 @@ describe("template events", () => {
   });
 });
 
+describe("template attributes", () => {
+  test("should set attributes and styles from one interpolated object.", () => {
+    const root = svg`<svg ${{width: 100, height: 200, style_font_size: "100px", style_stroke_width: 2}} />`;
+    expect(attrs(root)).toEqual({width: "100", height: "200", style: "font-size: 100px; stroke-width: 2;"});
+  });
+
+  test("should write a style_ or style- key into the style attribute.", () => {
+    const root = svg`<svg ${{style_font_size: "100px", "style-stroke-width": 2}} />`;
+    expect(attrs(root)).toEqual({style: "font-size: 100px; stroke-width: 2;"});
+  });
+
+  test("should accept a kebab-case attribute in either snake_case or kebab-case.", () => {
+    const expected = {"font-size": "100", "stroke-width": "2"};
+    expect(attrs(svg`<svg ${{font_size: 100, stroke_width: 2}} />`)).toEqual(expected);
+    expect(attrs(svg`<svg ${{"font-size": 100, "stroke-width": 2}} />`)).toEqual(expected);
+  });
+
+  test("should evaluate a function attribute value.", () => {
+    expect(attrs(svg`<svg ${{width: () => 100, height: () => 200}} />`)).toEqual({width: "100", height: "200"});
+  });
+
+  // Where the element has a matching property, the property is set rather than the
+  // attribute — which is why hidden reflects as an empty attribute while the keys a div
+  // has no property for fall through to setAttribute, lowercased on the way in.
+  test("should prefer a property over an attribute where the element has one.", () => {
+    const root = html`<div
+      ${{
+        className: "hello",
+        hidden: true,
+        title: "hello",
+        alt: "hello",
+        placeholder: "hello",
+        disabled: true,
+        checked: true,
+        selected: true,
+        readOnly: true,
+        href: "https://charmingjs.org",
+        src: "https://charmingjs.org",
+      }}
+    />`;
+
+    expect(attrs(root)).toEqual({
+      class: "hello",
+      hidden: "",
+      title: "hello",
+      alt: "hello",
+      placeholder: "hello",
+      disabled: "true",
+      checked: "true",
+      selected: "true",
+      readonly: "true",
+      href: "https://charmingjs.org",
+      src: "https://charmingjs.org",
+    });
+  });
+});
+
 describe("template interpolation", () => {
   test("should coerce non-node values to text.", () => {
     expect(html`<span>${"hello"}</span>`.textContent).toBe("hello");
     expect(html`<span>${42}</span>`.textContent).toBe("42");
+    expect(html`<span>${{text: "world"}}</span>`.textContent).toBe("[object Object]");
+  });
+
+  test("should render static markup, elements and text alike.", () => {
+    const root = svg`<svg><g /><g><text>hello</text></g></svg>`;
+    expect(tags(root)).toEqual(["g", "g"]);
+    expect(root.querySelector("g > text").textContent).toBe("hello");
+  });
+
+  test("should insert an array of nodes, flattening nested arrays.", () => {
+    const circles = () => [1, 2, 3].map((d) => svg`<circle ${{r: d}} />`);
+    expect(values(svg`<svg>${circles()}</svg>`, "circle", "r")).toEqual(["1", "2", "3"]);
+    expect(values(svg`<svg>${[circles()]}</svg>`, "circle", "r")).toEqual(["1", "2", "3"]);
+  });
+
+  // Braces that are not an interpolation are text, even ones that look like an object.
+  test("should leave literal braces in the markup as text.", () => {
+    const root = html`<div>hello<span>world</span>{key: "foo"}</div>`;
+    expect(root.querySelector("span").textContent).toBe("world");
+    expect(root.textContent).toContain('{key: "foo"}');
   });
 
   test("should insert a node by reference when there is no data context.", () => {
@@ -82,6 +169,17 @@ describe("template parsing", () => {
     expect(row.querySelector("td").textContent).toBe("1");
   });
 
+  test("should return null for an empty template.", () => {
+    expect(svg``).toBe(null);
+    expect(html``).toBe(null);
+  });
+
+  test("should return a text node for markup that is only text.", () => {
+    const node = svg`1`;
+    expect(node.nodeType).toBe(Node.TEXT_NODE);
+    expect(node.data).toBe("1");
+  });
+
   test("should return a lone node without a phantom parent.", () => {
     expect(html`<div>x</div>`.parentNode).toBe(null);
   });
@@ -129,6 +227,87 @@ describe("template data joins", () => {
     const root = html`<div ${{data: () => [1, 2], textContent: (d) => d}} />`;
     expect(root.querySelectorAll("div")).toHaveLength(2);
     expect(root.textContent).toBe("12");
+  });
+
+  test("should return a fragment of clones when the join is the root.", () => {
+    const root = svg`<circle ${{data: [1, 2, 3], r: (d) => d * 10, cx: (d) => d * 20, cy: 50}} />`;
+    expect(root.nodeType).toBe(Node.DOCUMENT_FRAGMENT_NODE);
+    expect(Array.from(root.children, attrs)).toEqual([
+      {r: "10", cx: "20", cy: "50"},
+      {r: "20", cx: "40", cy: "50"},
+      {r: "30", cx: "60", cy: "50"},
+    ]);
+  });
+
+  test("should give every clone a constant, and a function value per datum.", () => {
+    const root = svg`<svg>
+      <g ${{data: [1, 2, 3], transform: (d) => `translate(${d * 20}, 50)`}}><circle ${{r: 10}} /></g>
+    </svg>`;
+
+    expect(values(root, "g", "transform")).toEqual(["translate(20, 50)", "translate(40, 50)", "translate(60, 50)"]);
+    expect(values(root, "circle", "r")).toEqual(["10", "10", "10"]);
+  });
+
+  test("should clone a static subtree, elements and text alike, once per datum.", () => {
+    expect(texts(svg`<svg><g ${{data: [1, 2, 3]}}>hello</g></svg>`, "g")).toEqual(["hello", "hello", "hello"]);
+  });
+
+  test("should clone an element whose only option is data.", () => {
+    expect(tags(svg`<svg><g ${{data: [1, 2, 3]}} /></svg>`)).toEqual(["g", "g", "g"]);
+  });
+
+  test("should set textContent per datum.", () => {
+    const root = html`<div><span ${{data: [1, 2, 3], textContent: (d, i) => `${i}-${d}`}}></span></div>`;
+    expect(texts(root, "span")).toEqual(["0-1", "1-2", "2-3"]);
+  });
+
+  test("should evaluate a function child once per datum.", () => {
+    const root = svg`<g ${{data: [0, 1, 2]}}>${(d, i, data) => svg`<circle ${{r: d + i + data.length}} />`}</g>`;
+    expect(values(root, "circle", "r")).toEqual(["3", "5", "7"]);
+  });
+
+  // A descendant reads the join's datum even through a static element in between.
+  test("should give a nested static element the ancestor datum.", () => {
+    const root = svg`<svg><g ${{data: [1, 2, 3]}}><g><circle ${{cx: (d) => d * 20}} /></g></g></svg>`;
+    expect(values(root, "circle", "cx")).toEqual(["20", "40", "60"]);
+  });
+
+  // An inner join replaces the context, so the circle reads the inner datum, not the outer.
+  test("should give a nested join its own datum.", () => {
+    const root = svg`<svg><g ${{data: [1, 2]}}><g ${{data: [4, 5]}}><circle ${{cx: (d) => d * 5}} /></g></g></svg>`;
+    expect(root.querySelectorAll("g")).toHaveLength(6);
+    expect(values(root, "circle", "cx")).toEqual(["20", "25", "20", "25"]);
+  });
+
+  test("should take a nested join's data from the outer datum.", () => {
+    const root = svg`<svg>
+      <g ${{data: [1, 2, 3]}}>
+        <g ${{data: (d) => Array.from({length: d}, (_, i) => i)}}><circle ${{cx: (d) => d * 5}} /></g>
+      </g>
+    </svg>`;
+
+    expect(Array.from(root.children, (g) => g.querySelectorAll("circle").length)).toEqual([1, 2, 3]);
+    expect(values(root, "circle", "cx")).toEqual(["0", "0", "5", "0", "5", "10"]);
+  });
+
+  test("should render a table from nested joins.", () => {
+    const table = [
+      [11975, 5871],
+      [1951, 10048],
+    ];
+
+    const root = html`<table>
+      <tbody>
+        <tr ${{data: table}}>
+          <td ${{data: (d) => d, textContent: (d) => d}}></td>
+        </tr>
+      </tbody>
+    </table>`;
+
+    expect(Array.from(root.querySelectorAll("tr"), (row) => texts(row, "td"))).toEqual([
+      ["11975", "5871"],
+      ["1951", "10048"],
+    ]);
   });
 
   test("should reject data that is not array-like.", () => {
