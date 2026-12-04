@@ -11,8 +11,8 @@ const views = [];
 
 let observer = null;
 
-// A lazy builder. State, computed and effect definitions are collected, then join
-// materializes the scope and runs the effects, and view renders the DOM. Because the
+// A lazy builder. State, computed and effect definitions are collected, then scope
+// materializes them and runs the effects, and view renders the DOM. Because the
 // builder and the scope are separate objects, method names are never reserved as state
 // names, and teardown can live on the builder.
 class Reactive {
@@ -37,7 +37,7 @@ class Reactive {
   }
   // Materializes the scope and runs the effects, after every definition is registered so
   // declaration order does not matter. Idempotent, so view can build on it.
-  join() {
+  scope() {
     if (this._scope !== null) return this._scope;
 
     const scope = (this._scope = materialize(this._defs));
@@ -59,7 +59,7 @@ class Reactive {
   // Renders the DOM and returns it. The node owns the lifetime: once it has been added to
   // the document and later removed, the scope is disposed.
   view(render) {
-    const scope = this.join();
+    const scope = this.scope();
     let node;
     run(this._owner, () => (node = render(scope)));
     if (node?.nodeType) observe(node, () => this.dispose());

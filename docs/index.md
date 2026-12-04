@@ -339,7 +339,7 @@ document.body.append(html`<span>hello world</span>`);
 - [_reactive_.**state**](#reactive-state) - declare a state.
 - [_reactive_.**computed**](#reactive-computed) - derive a computed state.
 - [_reactive_.**effect**](#reactive-effect) - observe an effect.
-- [_reactive_.**join**](#reactive-join) - materialize the scope and return it.
+- [_reactive_.**scope**](#reactive-scope) - materialize the scope and return it.
 - [_reactive_.**view**](#reactive-view) - render the DOM and return it.
 - [_reactive_.**dispose**](#reactive-dispose) - stop the effects and run their cleanups.
 - [_ex_.**html**](#html) - create HTML elements from a data-driven tagged template.
@@ -349,7 +349,7 @@ document.body.append(html`<span>hello world</span>`);
 
 ## **reactive()** {#reactive}
 
-Returns a builder used to declare state and effects. Chain **`state`**, **`computed`** and **`effect`** in any order, then end with **`view`** to render the DOM, or with **`join`** for the scope alone. The builder collects definitions; nothing is materialized until one of those runs.
+Returns a builder used to declare state and effects. Chain **`state`**, **`computed`** and **`effect`** in any order, then end with **`view`** to render the DOM, or with **`scope`** for the scope alone. The builder collects definitions; nothing is materialized until one of those runs.
 
 ```js
 reactive()
@@ -379,7 +379,7 @@ reactive()
 
 ## _reactive_.**effect(_effect_)** {#reactive-effect}
 
-Registers a side effect. Effects run once when `join` or `view` is called — after every definition is registered — and again whenever state they read changes. If `effect(scope)` **returns a function**, it is treated as a cleanup: it runs before the effect re-runs, and once more when the view is disposed.
+Registers a side effect. Effects run once when `scope` or `view` is called — after every definition is registered — and again whenever state they read changes. If `effect(scope)` **returns a function**, it is treated as a cleanup: it runs before the effect re-runs, and once more when the view is disposed.
 
 ```js
 reactive()
@@ -390,30 +390,30 @@ reactive()
   });
 ```
 
-## _reactive_.**join()** {#reactive-join}
+## _reactive_.**scope()** {#reactive-scope}
 
 Materializes the scope, runs the effects and returns the scope. Use it for state that is not tied to one view — a store several views read, or state driven from outside a template.
 
 ```js
-const store = reactive().state("theme", "light").join();
+const store = reactive().state("theme", "light").scope();
 
 html`<span>${() => store.theme}</span>`;
 html`<button ${{onclick: () => (store.theme = "dark")}}>dark</button>`;
 ```
 
-`join` is idempotent, and `view` calls it internally, so calling both is safe: the scope is created and the effects run exactly once.
+`scope` is idempotent, and `view` calls it internally, so calling both is safe: the scope is created and the effects run exactly once.
 
 ```js
 const rx = reactive().state("n", 0);
-const d = rx.join();
+const d = rx.scope();
 const node = rx.view(() => html`<span>${() => d.n}</span>`);
 ```
 
-Nothing is mounted, so nothing disposes a joined scope on its own — call [dispose](#reactive-dispose) when you are done with it.
+Nothing is mounted, so nothing disposes a scope made this way on its own — call [dispose](#reactive-dispose) when you are done with it.
 
 ## _reactive_.**view(_render_)** {#reactive-view}
 
-Calls [join](#reactive-join), then `render(scope)`, and returns the node it produced.
+Calls [scope](#reactive-scope), then `render(scope)`, and returns the node it produced.
 
 The returned node owns the component's lifetime: once it has been added to the document and later removed, the effects stop and their cleanups run. A node that was never mounted is never disposed.
 
@@ -428,7 +428,7 @@ node.remove(); // effects stop, cleanups run
 
 ## _reactive_.**dispose()** {#reactive-dispose}
 
-Stops every binding and effect the scope owns and runs the effect cleanups, once. It is what a view calls for you when its root leaves the document; call it by hand for a scope made with [join](#reactive-join).
+Stops every binding and effect the scope owns and runs the effect cleanups, once. It is what a view calls for you when its root leaves the document; call it by hand for a scope made with [scope](#reactive-scope).
 
 ```js
 const rx = reactive()
@@ -438,7 +438,7 @@ const rx = reactive()
     return () => clearInterval(id);
   });
 
-rx.join();
+rx.scope();
 rx.dispose(); // the interval is cleared
 ```
 

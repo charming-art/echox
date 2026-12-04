@@ -60,14 +60,14 @@ updates on its own.
 
 ## Shared state 🔗
 
-`join()` ends the chain without rendering anything, returning the scope directly. It is
+`scope()` ends the chain without rendering anything, returning the scope directly. It is
 how several views share one store, and it is what `view()` calls internally, so calling
 both is safe — the effects still run once.
 
 ```js
 import {reactive, html} from "echox";
 
-const store = reactive().state("theme", "light").join();
+const store = reactive().state("theme", "light").scope();
 
 const toggle = html`<button ${{onclick: () => (store.theme = store.theme === "light" ? "dark" : "light")}}>
   toggle
