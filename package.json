@@ -1,7 +1,25 @@
 {
   "name": "echox",
-  "description": "The lightweight UI framework for declarative DOM manipulation, alternative to React, Vue and jQuery for small projects.",
+  "description": "Lit's templates, Solid's reactivity, D3's data joins - and no build step.",
   "version": "0.0.9",
+  "keywords": [
+    "ui",
+    "framework",
+    "reactive",
+    "reactivity",
+    "fine-grained",
+    "template",
+    "tagged-template",
+    "html",
+    "svg",
+    "dom",
+    "data-join",
+    "no-build",
+    "react",
+    "vue",
+    "jquery",
+    "alternative"
+  ],
   "author": {
     "name": "Bairui SU",
     "email": "subairui@icloud.com"

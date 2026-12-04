@@ -46,6 +46,58 @@ describe("reactive", () => {
     expect(d.double).toBe(2);
   });
 
+  test("reactive().effect(fn) should not care about definition order.", async () => {
+    const seen = [];
+    const d = reactive()
+      .effect((d) => seen.push([d.count, d.double]))
+      .computed("double", (d) => d.count * 2)
+      .state("count", 1)
+      .scope();
+
+    // Every declaration is registered before any effect runs, so an effect may read state
+    // and computed state declared after it.
+    expect(seen).toEqual([[1, 2]]);
+    d.count = 3;
+    await sleep(0);
+    expect(seen.at(-1)).toEqual([3, 6]);
+  });
+
+  test("reactive() should compose concerns that declare state, computed and effects.", async () => {
+    // Documented in the README: a concern is a function taking the builder, so a feature's
+    // state, computed values and effects group together instead of by kind.
+    const pages = [];
+    const pagination = (r, {size}) =>
+      r
+        .state("page", 0)
+        .state("size", size)
+        .computed("offset", (d) => d.page * d.size)
+        .effect((d) => pages.push(d.page));
+    const selection = (r) => r.state("selected", null).computed("hasSelection", (d) => d.selected !== null);
+
+    const d = selection(pagination(reactive(), {size: 10}))
+      .state("rows", ["a"])
+      .scope();
+
+    expect(d.offset).toBe(0);
+    expect(d.hasSelection).toBe(false);
+    d.page = 2;
+    await sleep(0);
+    expect(d.offset).toBe(20);
+    expect(pages).toEqual([0, 2]);
+  });
+
+  test("reactive() should accept declarations added in a loop or conditionally.", () => {
+    const build = (debug) => {
+      const r = reactive();
+      for (const [key, value] of Object.entries({a: 1, b: 2})) r.state(key, value);
+      if (debug) r.computed("label", (d) => `${d.a}${d.b}`);
+      return r.scope();
+    };
+
+    expect(build(true).label).toBe("12");
+    expect(build(false).label).toBeUndefined();
+  });
+
   test("reactive().computed(key, fn) should chain and batch to one update.", async () => {
     const triple = vi.fn((d) => d.double * 3);
     const d = reactive()

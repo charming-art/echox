@@ -4,7 +4,7 @@ layout: doc
 
 # EchoX
 
-**EchoX** is a lightweight reactive UI framework for declarative DOM manipulation, offering a simple and efficient alternative to [React](https://react.dev/), [Vue](https://vuejs.org/), and [jQuery](https://jquery.com/), especially for small projects.
+**EchoX** gives you [Lit](https://lit.dev/)'s templates, [Solid](https://www.solidjs.com/)'s reactivity and [D3](https://d3js.org/)'s data joins — and no build step.
 
 It works out of the box without the need for compilation or transpilation while still providing the following benefits:
 
@@ -39,6 +39,8 @@ document.body.append(Counter({initial: 3}));
 
 A component is `reactive()`, any number of `state`, `computed` and `effect` declarations, and a terminating `view` that returns the DOM. Every callback in that chain receives the reactive scope as its first argument, conventionally named `d`, so the chain reads uniformly.
 
+The shape is Vue 2's Options API: `state`, `computed`, `effect` and `view` stand where `data`, `computed`, `watch` and `render` stood, so a component's whole surface is readable in one pass. Unlike an options object, though, each one is a method call, so declarations group by concern rather than by kind — see [Composing concerns](#composing-concerns). Declaration order never matters, and each declaration is tracked on its own, so a write re-runs only the bindings that read it instead of re-rendering the component.
+
 ```js
 reactive()
   .state("count", 0)
@@ -69,6 +71,49 @@ function Toggle({label, onToggle}) {
 // The child tracks the parent's state through the getter it was handed.
 Toggle({label: () => d.theme, onToggle: () => (d.theme = "dark")});
 ```
+
+## Composing Concerns {#composing-concerns}
+
+Because every declaration is a method call rather than a key in a fixed options object, a
+concern can be a plain function that takes the builder and adds whatever it needs — state,
+computed values and effects together, in one place:
+
+```js
+function pagination(r, {size}) {
+  return r
+    .state("page", 0)
+    .state("size", size)
+    .computed("offset", (d) => d.page * d.size)
+    .effect((d) => history.replaceState(null, "", `?page=${d.page}`));
+}
+
+function selection(r) {
+  return r.state("selected", null).computed("hasSelection", (d) => d.selected !== null);
+}
+
+const table = selection(pagination(reactive(), {size: 10}))
+  .state("rows", [])
+  .view((d) => html`…`);
+```
+
+This is the part Vue 2's Options API could not do — a feature's `data`, `computed` and
+`watch` had to be split across three options — and the part Vue 3's Composition API bought
+by giving up the named structure. Keeping the names as methods gives both: `state`,
+`computed` and `effect` still say what each declaration is, while grouping is yours to
+choose.
+
+Since declaration order never matters, a concern may read state that another concern
+declares, and a chain can be built in a loop or extended conditionally:
+
+```js
+const r = reactive().state("count", 0);
+if (debug) r.computed("label", (d) => `count=${d.count}`);
+const d = r.view(render);
+```
+
+The one boundary is that declarations come before [scope](#reactive-scope) or
+[view](#reactive-view): the definitions are read once, when the scope is materialized, so
+one added afterwards would never be seen and [throws](#reactive-state) instead.
 
 ## Granular State Observation
 
